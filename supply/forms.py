@@ -1,0 +1,325 @@
+from django import forms
+from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.models import User
+from .models import UserProfile, SupplyItem, InventoryTransaction, SupplyRequest
+
+
+class UserRegistrationForm(UserCreationForm):
+    """Custom user registration form with profile fields"""
+    first_name = forms.CharField(
+        max_length=30,
+        required=True,
+        widget=forms.TextInput(attrs={
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+            'placeholder': 'First Name'
+        })
+    )
+    last_name = forms.CharField(
+        max_length=30,
+        required=True,
+        widget=forms.TextInput(attrs={
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+            'placeholder': 'Last Name'
+        })
+    )
+    email = forms.EmailField(
+        required=True,
+        widget=forms.EmailInput(attrs={
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+            'placeholder': 'Email Address'
+        })
+    )
+    role = forms.ChoiceField(
+        choices=UserProfile.ROLE_CHOICES,
+        required=True,
+        widget=forms.Select(attrs={
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm'
+        })
+    )
+    department = forms.CharField(
+        max_length=100,
+        required=True,
+        widget=forms.TextInput(attrs={
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+            'placeholder': 'Department'
+        })
+    )
+    phone = forms.CharField(
+        max_length=20,
+        required=False,
+        widget=forms.TextInput(attrs={
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+            'placeholder': 'Phone Number (Optional)'
+        })
+    )
+
+    class Meta:
+        model = User
+        fields = ('username', 'first_name', 'last_name', 'email', 'password1', 'password2')
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Apply styling to inherited fields
+        self.fields['username'].widget.attrs.update({
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+            'placeholder': 'Username'
+        })
+        self.fields['password1'].widget.attrs.update({
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+            'placeholder': 'Password'
+        })
+        self.fields['password2'].widget.attrs.update({
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+            'placeholder': 'Confirm Password'
+        })
+
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        user.first_name = self.cleaned_data['first_name']
+        user.last_name = self.cleaned_data['last_name']
+        user.email = self.cleaned_data['email']
+        
+        if commit:
+            user.save()
+            # Update the user profile that was created by the signal
+            profile = user.userprofile
+            profile.role = self.cleaned_data['role']
+            profile.department = self.cleaned_data['department']
+            profile.phone = self.cleaned_data['phone']
+            profile.save()
+        
+        return user
+
+
+class UserProfileForm(forms.ModelForm):
+    """Form for updating user profile information"""
+    first_name = forms.CharField(
+        max_length=30,
+        required=True,
+        widget=forms.TextInput(attrs={
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm'
+        })
+    )
+    last_name = forms.CharField(
+        max_length=30,
+        required=True,
+        widget=forms.TextInput(attrs={
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm'
+        })
+    )
+    email = forms.EmailField(
+        required=True,
+        widget=forms.EmailInput(attrs={
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm'
+        })
+    )
+
+    class Meta:
+        model = UserProfile
+        fields = ['department', 'phone']
+        widgets = {
+            'department': forms.TextInput(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm'
+            }),
+            'phone': forms.TextInput(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm'
+            }),
+        }
+
+    def __init__(self, *args, **kwargs):
+        self.user = kwargs.pop('user', None)
+        super().__init__(*args, **kwargs)
+        
+        if self.user:
+            self.fields['first_name'].initial = self.user.first_name
+            self.fields['last_name'].initial = self.user.last_name
+            self.fields['email'].initial = self.user.email
+
+    def save(self, commit=True):
+        profile = super().save(commit=False)
+        
+        if self.user:
+            self.user.first_name = self.cleaned_data['first_name']
+            self.user.last_name = self.cleaned_data['last_name']
+            self.user.email = self.cleaned_data['email']
+            
+            if commit:
+                self.user.save()
+                profile.save()
+        
+        return profile
+
+
+class SupplyItemForm(forms.ModelForm):
+    """Form for creating and updating supply items"""
+    
+    class Meta:
+        model = SupplyItem
+        fields = ['name', 'description', 'unit', 'current_stock', 'minimum_stock']
+        widgets = {
+            'name': forms.TextInput(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+                'placeholder': 'Item Name'
+            }),
+            'description': forms.Textarea(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+                'placeholder': 'Item Description',
+                'rows': 3
+            }),
+            'unit': forms.TextInput(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+                'placeholder': 'e.g., pieces, boxes, reams'
+            }),
+            'current_stock': forms.NumberInput(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+                'min': '0'
+            }),
+            'minimum_stock': forms.NumberInput(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+                'min': '0'
+            }),
+        }
+
+
+class StockAdjustmentForm(forms.ModelForm):
+    """Form for adjusting inventory stock levels"""
+    adjustment_type = forms.ChoiceField(
+        choices=[('IN', 'Add Stock'), ('OUT', 'Remove Stock'), ('ADJUSTMENT', 'Adjustment')],
+        widget=forms.Select(attrs={
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm'
+        })
+    )
+    
+    class Meta:
+        model = InventoryTransaction
+        fields = ['quantity', 'remarks']
+        widgets = {
+            'quantity': forms.NumberInput(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+                'min': '1'
+            }),
+            'remarks': forms.Textarea(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+                'placeholder': 'Reason for adjustment',
+                'rows': 3
+            }),
+        }
+    
+    def __init__(self, *args, **kwargs):
+        self.item = kwargs.pop('item', None)
+        super().__init__(*args, **kwargs)
+    
+    def clean(self):
+        cleaned_data = super().clean()
+        quantity = cleaned_data.get('quantity')
+        adjustment_type = cleaned_data.get('adjustment_type')
+        
+        if adjustment_type == 'OUT' and self.item and quantity:
+            if quantity > self.item.current_stock:
+                raise forms.ValidationError(
+                    f"Cannot remove {quantity} items. Only {self.item.current_stock} available in stock."
+                )
+        
+        return cleaned_data
+
+class SupplyRequestForm(forms.ModelForm):
+    """Form for creating supply requests"""
+    
+    class Meta:
+        model = SupplyRequest
+        fields = ['item', 'quantity', 'purpose']
+        widgets = {
+            'item': forms.Select(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+                'hx-get': '/requests/item-info/',
+                'hx-target': '#item-info',
+                'hx-trigger': 'change'
+            }),
+            'quantity': forms.NumberInput(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+                'min': '1',
+                'placeholder': 'Enter quantity needed'
+            }),
+            'purpose': forms.Textarea(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+                'placeholder': 'Describe the purpose for this request',
+                'rows': 4
+            }),
+        }
+    
+    def __init__(self, *args, **kwargs):
+        self.user = kwargs.pop('user', None)
+        super().__init__(*args, **kwargs)
+        
+        # Only show items that have stock available
+        self.fields['item'].queryset = SupplyItem.objects.filter(current_stock__gt=0).order_by('name')
+        self.fields['item'].empty_label = "Select an item..."
+    
+    def clean_quantity(self):
+        quantity = self.cleaned_data.get('quantity')
+        item = self.cleaned_data.get('item')
+        
+        if quantity is not None and quantity <= 0:
+            raise forms.ValidationError("Ensure this value is greater than or equal to 1.")
+        
+        if item and quantity:
+            if quantity > item.current_stock:
+                raise forms.ValidationError(
+                    f"Requested quantity ({quantity}) exceeds available stock ({item.current_stock})."
+                )
+        
+        return quantity
+    
+    def clean_purpose(self):
+        purpose = self.cleaned_data.get('purpose')
+        if purpose and len(purpose.strip()) < 10:
+            raise forms.ValidationError("Purpose must be at least 10 characters long.")
+        return purpose
+    
+    def save(self, commit=True):
+        request = super().save(commit=False)
+        if self.user:
+            request.requester = self.user
+            # Department will be set automatically in the model's save method
+        
+        if commit:
+            request.save()
+        
+        return request
+
+
+class RequestFilterForm(forms.Form):
+    """Form for filtering supply requests"""
+    STATUS_CHOICES = [('', 'All Statuses')] + SupplyRequest.STATUS_CHOICES
+    
+    status = forms.ChoiceField(
+        choices=STATUS_CHOICES,
+        required=False,
+        widget=forms.Select(attrs={
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+            'hx-get': '',  # Will be set dynamically
+            'hx-target': '#requests-list',
+            'hx-trigger': 'change'
+        })
+    )
+    
+    search = forms.CharField(
+        required=False,
+        widget=forms.TextInput(attrs={
+            'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+            'placeholder': 'Search by item name or request ID...',
+            'hx-get': '',  # Will be set dynamically
+            'hx-target': '#requests-list',
+            'hx-trigger': 'keyup changed delay:500ms'
+        })
+    )
+    
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Set initial values from initial data
+        if 'initial' in kwargs:
+            initial_data = kwargs['initial']
+            if 'status' in initial_data:
+                self.fields['status'].initial = initial_data['status']
+            if 'search' in initial_data:
+                self.fields['search'].initial = initial_data['search']

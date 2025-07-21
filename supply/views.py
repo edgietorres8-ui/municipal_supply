@@ -1,4 +1,1539 @@
-from django.shortcuts import render
+from django.shortcuts import render, redirect, get_object_or_404
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth import login
+from django.contrib import messages
+from django.http import HttpResponse, JsonResponse
+from django.urls import reverse
+from django.db import transaction
+from django.core.paginator import Paginator
+from django.db.models import Q, F
+from django.core.mail import send_mail
+from django.conf import settings
+from django.utils import timezone
+from .forms import UserRegistrationForm, UserProfileForm, SupplyItemForm, StockAdjustmentForm, SupplyRequestForm, RequestFilterForm
+from .models import SupplyItem, InventoryTransaction, SupplyRequest
+from .decorators import role_required
+from .audit import log_audit_event, log_request_action, log_bulk_operation
 
-def home(request):
-    return render(request, 'home.html')
+# Create your views here.
+
+def register(request):
+    """User registration view"""
+    if request.user.is_authenticated:
+        return redirect('supply:dashboard')
+    
+    if request.method == 'POST':
+        form = UserRegistrationForm(request.POST)
+        if form.is_valid():
+            user = form.save()
+            login(request, user)
+            messages.success(request, 'Registration successful! Welcome to MSRRMS.')
+            return redirect('supply:dashboard')
+    else:
+        form = UserRegistrationForm()
+    
+    return render(request, 'registration/register.html', {'form': form})
+
+
+@login_required
+def profile(request):
+    """User profile management view"""
+    if request.method == 'POST':
+        form = UserProfileForm(request.POST, instance=request.user.userprofile, user=request.user)
+        if form.is_valid():
+            form.save()
+            messages.success(request, 'Profile updated successfully!')
+            return redirect('supply:profile')
+    else:
+        form = UserProfileForm(instance=request.user.userprofile, user=request.user)
+    
+    return render(request, 'registration/profile.html', {'form': form})
+
+
+@login_required
+def dashboard(request):
+    """Main dashboard for all users"""
+    if hasattr(request.user, 'userprofile') and request.user.userprofile.role == 'GSO':
+        return redirect('supply:gso_dashboard')
+    else:
+        # Show department dashboard with recent requests
+        recent_requests = SupplyRequest.objects.filter(
+            requester=request.user
+        ).select_related('item').order_by('-created_at')[:5]
+        
+        context = {
+            'recent_requests': recent_requests,
+        }
+        return render(request, 'supply/dashboard.html', context)
+
+
+@login_required
+@role_required('GSO')
+def gso_dashboard(request):
+    """GSO-specific dashboard with request management"""
+    # Get filter parameters
+    status_filter = request.GET.get('status', 'PENDING')
+    department_filter = request.GET.get('department', '')
+    search_query = request.GET.get('search', '')
+    sort_by = request.GET.get('sort', '-created_at')
+    
+    # Base queryset - all requests for GSO
+    requests = SupplyRequest.objects.select_related(
+        'item', 'requester', 'requester__userprofile', 'approved_by', 'released_by'
+    )
+    
+    # Apply filters
+    if status_filter:
+        requests = requests.filter(status=status_filter)
+    
+    if department_filter:
+        requests = requests.filter(department__icontains=department_filter)
+    
+    if search_query:
+        requests = requests.filter(
+            Q(request_id__icontains=search_query) |
+            Q(item__name__icontains=search_query) |
+            Q(purpose__icontains=search_query) |
+            Q(requester__first_name__icontains=search_query) |
+            Q(requester__last_name__icontains=search_query)
+        )
+    
+    # Apply sorting
+    valid_sort_fields = ['created_at', '-created_at', 'status', '-status', 'department', '-department', 'item__name', '-item__name']
+    if sort_by in valid_sort_fields:
+        requests = requests.order_by(sort_by)
+    else:
+        requests = requests.order_by('-created_at')
+    
+    # Pagination
+    paginator = Paginator(requests, 15)
+    page_number = request.GET.get('page')
+    page_obj = paginator.get_page(page_number)
+    
+    # Get summary statistics
+    total_requests = SupplyRequest.objects.count()
+    pending_requests = SupplyRequest.objects.filter(status='PENDING').count()
+    approved_requests = SupplyRequest.objects.filter(status='APPROVED').count()
+    released_requests = SupplyRequest.objects.filter(status='RELEASED').count()
+    rejected_requests = SupplyRequest.objects.filter(status='REJECTED').count()
+    
+    # Get unique departments for filter dropdown
+    departments = SupplyRequest.objects.values_list('department', flat=True).distinct().order_by('department')
+    
+    context = {
+        'page_obj': page_obj,
+        'status_filter': status_filter,
+        'department_filter': department_filter,
+        'search_query': search_query,
+        'sort_by': sort_by,
+        'departments': departments,
+        'total_requests': total_requests,
+        'pending_requests': pending_requests,
+        'approved_requests': approved_requests,
+        'released_requests': released_requests,
+        'rejected_requests': rejected_requests,
+        'status_choices': SupplyRequest.STATUS_CHOICES,
+    }
+    
+    # Return partial template for HTMX requests
+    if request.headers.get('HX-Request'):
+        return render(request, 'supply/gso/dashboard_list.html', context)
+    
+    return render(request, 'supply/gso/dashboard.html', context)
+
+
+@login_required
+@role_required('GSO')
+def inventory(request):
+    """Inventory management dashboard"""
+    search_query = request.GET.get('search', '')
+    show_low_stock = request.GET.get('low_stock', False)
+    
+    items = SupplyItem.objects.all()
+    
+    if search_query:
+        items = items.filter(
+            Q(name__icontains=search_query) | 
+            Q(description__icontains=search_query)
+        )
+    
+    if show_low_stock:
+        items = items.filter(current_stock__lte=F('minimum_stock'))
+    
+    items = items.order_by('name')
+    
+    # Pagination
+    paginator = Paginator(items, 20)
+    page_number = request.GET.get('page')
+    page_obj = paginator.get_page(page_number)
+    
+    # Get low stock count for alerts
+    low_stock_count = SupplyItem.objects.filter(current_stock__lte=F('minimum_stock')).count()
+    
+    context = {
+        'page_obj': page_obj,
+        'search_query': search_query,
+        'show_low_stock': show_low_stock,
+        'low_stock_count': low_stock_count,
+    }
+    
+    return render(request, 'supply/inventory/list.html', context)
+
+
+@login_required
+@role_required('GSO')
+def release_management(request):
+    """Release management dashboard for approved requests"""
+    # Get filter parameters
+    department_filter = request.GET.get('department', '')
+    search_query = request.GET.get('search', '')
+    sort_by = request.GET.get('sort', '-approved_at')
+
+    # Base queryset - only approved requests
+    requests = SupplyRequest.objects.filter(status='APPROVED').select_related(
+        'item', 'requester', 'requester__userprofile', 'approved_by'
+    )
+
+    # Apply filters
+    if department_filter:
+        requests = requests.filter(department__icontains=department_filter)
+
+    if search_query:
+        requests = requests.filter(
+            Q(request_id__icontains=search_query) |
+            Q(item__name__icontains=search_query) |
+            Q(purpose__icontains=search_query) |
+            Q(requester__first_name__icontains=search_query) |
+            Q(requester__last_name__icontains=search_query)
+        )
+
+    # Apply sorting
+    valid_sort_fields = ['approved_at', '-approved_at', 'department', '-department', 'item__name', '-item__name']
+    if sort_by in valid_sort_fields:
+        requests = requests.order_by(sort_by)
+    else:
+        requests = requests.order_by('-approved_at')
+
+    # Pagination
+    paginator = Paginator(requests, 15)
+    page_number = request.GET.get('page')
+    page_obj = paginator.get_page(page_number)
+
+    # Get unique departments for filter dropdown
+    departments = SupplyRequest.objects.filter(status='APPROVED').values_list('department', flat=True).distinct().order_by('department')
+
+    context = {
+        'page_obj': page_obj,
+        'department_filter': department_filter,
+        'search_query': search_query,
+        'sort_by': sort_by,
+        'departments': departments,
+        'total_approved': requests.count(),
+    }
+
+    # Return partial template for HTMX requests
+    if request.headers.get('HX-Request'):
+        return render(request, 'supply/gso/release_list.html', context)
+
+    return render(request, 'supply/gso/release_management.html', context)
+
+
+@login_required
+@role_required('GSO')
+def reports(request):
+    """Main reports dashboard"""
+    # Get date range parameters
+    from datetime import datetime, timedelta
+    from django.db.models import Count, Sum, Q
+
+    end_date = request.GET.get('end_date')
+    start_date = request.GET.get('start_date')
+
+    # Default to last 30 days if no dates provided
+    if not end_date:
+        end_date = timezone.now().date()
+    else:
+        end_date = datetime.strptime(end_date, '%Y-%m-%d').date()
+
+    if not start_date:
+        start_date = end_date - timedelta(days=30)
+    else:
+        start_date = datetime.strptime(start_date, '%Y-%m-%d').date()
+
+    # Convert to datetime for filtering
+    start_datetime = timezone.make_aware(datetime.combine(start_date, datetime.min.time()))
+    end_datetime = timezone.make_aware(datetime.combine(end_date, datetime.max.time()))
+
+    # Get summary statistics
+    total_requests = SupplyRequest.objects.filter(
+        created_at__range=[start_datetime, end_datetime]
+    ).count()
+
+    pending_requests = SupplyRequest.objects.filter(
+        created_at__range=[start_datetime, end_datetime],
+        status='PENDING'
+    ).count()
+
+    approved_requests = SupplyRequest.objects.filter(
+        approved_at__range=[start_datetime, end_datetime],
+        status='APPROVED'
+    ).count()
+
+    released_requests = SupplyRequest.objects.filter(
+        released_at__range=[start_datetime, end_datetime],
+        status='RELEASED'
+    ).count()
+
+    rejected_requests = SupplyRequest.objects.filter(
+        approved_at__range=[start_datetime, end_datetime],
+        status='REJECTED'
+    ).count()
+
+    # Department statistics
+    dept_stats = SupplyRequest.objects.filter(
+        created_at__range=[start_datetime, end_datetime]
+    ).values('department').annotate(
+        total_requests=Count('id'),
+        approved_requests=Count('id', filter=Q(status__in=['APPROVED', 'RELEASED'])),
+        released_requests=Count('id', filter=Q(status='RELEASED')),
+        total_quantity=Sum('quantity', filter=Q(status='RELEASED'))
+    ).order_by('-total_requests')[:10]
+
+    # Most requested items
+    item_stats = SupplyRequest.objects.filter(
+        created_at__range=[start_datetime, end_datetime]
+    ).values('item__name', 'item__unit').annotate(
+        total_requests=Count('id'),
+        total_quantity=Sum('quantity', filter=Q(status='RELEASED')),
+        pending_quantity=Sum('quantity', filter=Q(status='PENDING')),
+        approved_quantity=Sum('quantity', filter=Q(status='APPROVED'))
+    ).order_by('-total_requests')[:10]
+
+    context = {
+        'start_date': start_date,
+        'end_date': end_date,
+        'total_requests': total_requests,
+        'pending_requests': pending_requests,
+        'approved_requests': approved_requests,
+        'released_requests': released_requests,
+        'rejected_requests': rejected_requests,
+        'dept_stats': dept_stats,
+        'item_stats': item_stats,
+    }
+
+    return render(request, 'supply/reports/dashboard.html', context)
+
+
+@login_required
+@role_required('GSO')
+def requests_report(request):
+    """Detailed requests report"""
+    from datetime import datetime, timedelta
+
+    # Get filter parameters
+    start_date = request.GET.get('start_date')
+    end_date = request.GET.get('end_date')
+    department = request.GET.get('department', '')
+    status = request.GET.get('status', '')
+    export_format = request.GET.get('export', '')
+
+    # Default to last 30 days if no dates provided
+    if not end_date:
+        end_date = timezone.now().date()
+    else:
+        end_date = datetime.strptime(end_date, '%Y-%m-%d').date()
+
+    if not start_date:
+        start_date = end_date - timedelta(days=30)
+    else:
+        start_date = datetime.strptime(start_date, '%Y-%m-%d').date()
+
+    # Convert to datetime for filtering
+    start_datetime = timezone.make_aware(datetime.combine(start_date, datetime.min.time()))
+    end_datetime = timezone.make_aware(datetime.combine(end_date, datetime.max.time()))
+
+    # Base queryset
+    requests = SupplyRequest.objects.filter(
+        created_at__range=[start_datetime, end_datetime]
+    ).select_related('item', 'requester', 'approved_by', 'released_by')
+
+    # Apply filters
+    if department:
+        requests = requests.filter(department__icontains=department)
+
+    if status:
+        requests = requests.filter(status=status)
+
+    requests = requests.order_by('-created_at')
+
+    # Handle export
+    if export_format in ['csv', 'pdf']:
+        return _export_requests_report(requests, export_format, start_date, end_date)
+
+    # Pagination for web view
+    paginator = Paginator(requests, 25)
+    page_number = request.GET.get('page')
+    page_obj = paginator.get_page(page_number)
+
+    # Get departments for filter
+    departments = SupplyRequest.objects.values_list('department', flat=True).distinct().order_by('department')
+
+    context = {
+        'page_obj': page_obj,
+        'start_date': start_date,
+        'end_date': end_date,
+        'department': department,
+        'status': status,
+        'departments': departments,
+        'status_choices': SupplyRequest.STATUS_CHOICES,
+        'total_requests': requests.count(),
+    }
+
+    return render(request, 'supply/reports/requests.html', context)
+
+
+@login_required
+@role_required('GSO')
+def departmental_usage_report(request):
+    """Departmental usage report"""
+    from datetime import datetime, timedelta
+    from django.db.models import Count, Sum, Q
+
+    # Get filter parameters
+    start_date = request.GET.get('start_date')
+    end_date = request.GET.get('end_date')
+    department = request.GET.get('department', '')
+    export_format = request.GET.get('export', '')
+
+    # Default to last 30 days if no dates provided
+    if not end_date:
+        end_date = timezone.now().date()
+    else:
+        end_date = datetime.strptime(end_date, '%Y-%m-%d').date()
+
+    if not start_date:
+        start_date = end_date - timedelta(days=30)
+    else:
+        start_date = datetime.strptime(start_date, '%Y-%m-%d').date()
+
+    # Convert to datetime for filtering
+    start_datetime = timezone.make_aware(datetime.combine(start_date, datetime.min.time()))
+    end_datetime = timezone.make_aware(datetime.combine(end_date, datetime.max.time()))
+
+    # Base queryset for departmental statistics
+    dept_stats = SupplyRequest.objects.filter(
+        created_at__range=[start_datetime, end_datetime]
+    )
+
+    if department:
+        dept_stats = dept_stats.filter(department__icontains=department)
+
+    dept_stats = dept_stats.values('department').annotate(
+        total_requests=Count('id'),
+        pending_requests=Count('id', filter=Q(status='PENDING')),
+        approved_requests=Count('id', filter=Q(status__in=['APPROVED', 'RELEASED'])),
+        released_requests=Count('id', filter=Q(status='RELEASED')),
+        rejected_requests=Count('id', filter=Q(status='REJECTED')),
+        total_quantity_released=Sum('quantity', filter=Q(status='RELEASED')),
+        avg_approval_time=Count('id')  # This would need more complex calculation
+    ).order_by('-total_requests')
+
+    # Handle export
+    if export_format in ['csv', 'pdf']:
+        return _export_departmental_report(dept_stats, export_format, start_date, end_date)
+
+    # Get departments for filter
+    departments = SupplyRequest.objects.values_list('department', flat=True).distinct().order_by('department')
+
+    context = {
+        'dept_stats': dept_stats,
+        'start_date': start_date,
+        'end_date': end_date,
+        'department': department,
+        'departments': departments,
+    }
+
+    return render(request, 'supply/reports/departmental_usage.html', context)
+
+
+@login_required
+@role_required('GSO')
+def inventory_report(request):
+    """Inventory status report"""
+    from django.db.models import Count, Sum, Q
+
+    # Get filter parameters
+    low_stock_only = request.GET.get('low_stock', False)
+    search_query = request.GET.get('search', '')
+    export_format = request.GET.get('export', '')
+
+    # Base queryset
+    items = SupplyItem.objects.all()
+
+    if low_stock_only:
+        items = items.filter(current_stock__lte=F('minimum_stock'))
+
+    if search_query:
+        items = items.filter(
+            Q(name__icontains=search_query) |
+            Q(description__icontains=search_query)
+        )
+
+    # Add transaction statistics
+    items = items.annotate(
+        total_transactions=Count('transactions'),
+        total_out=Sum('transactions__quantity', filter=Q(transactions__transaction_type='OUT')),
+        total_in=Sum('transactions__quantity', filter=Q(transactions__transaction_type='IN')),
+        total_adjustments=Count('transactions', filter=Q(transactions__transaction_type='ADJUSTMENT'))
+    ).order_by('name')
+
+    # Handle export
+    if export_format in ['csv', 'pdf']:
+        return _export_inventory_report(items, export_format)
+
+    # Pagination for web view
+    paginator = Paginator(items, 25)
+    page_number = request.GET.get('page')
+    page_obj = paginator.get_page(page_number)
+
+    # Summary statistics
+    total_items = SupplyItem.objects.count()
+    low_stock_count = SupplyItem.objects.filter(current_stock__lte=F('minimum_stock')).count()
+    total_stock_value = SupplyItem.objects.aggregate(total=Sum('current_stock'))['total'] or 0
+
+    context = {
+        'page_obj': page_obj,
+        'low_stock_only': low_stock_only,
+        'search_query': search_query,
+        'total_items': total_items,
+        'low_stock_count': low_stock_count,
+        'total_stock_value': total_stock_value,
+    }
+
+    return render(request, 'supply/reports/inventory.html', context)
+
+
+@login_required
+def global_search(request):
+    """Global search functionality for requests and inventory items"""
+    query = request.GET.get('q', '').strip()
+
+    if not query:
+        return JsonResponse({'results': []})
+
+    results = []
+
+    # Search in supply requests (if user has permission)
+    if request.user.userprofile.role == 'GSO':
+        # GSO can search all requests
+        requests = SupplyRequest.objects.filter(
+            Q(request_id__icontains=query) |
+            Q(purpose__icontains=query) |
+            Q(item__name__icontains=query) |
+            Q(department__icontains=query) |
+            Q(requester__first_name__icontains=query) |
+            Q(requester__last_name__icontains=query)
+        ).select_related('item', 'requester')[:10]
+
+        for req in requests:
+            results.append({
+                'type': 'request',
+                'id': req.id,
+                'title': f'Request {req.request_id}',
+                'subtitle': f'{req.item.name} - {req.department}',
+                'status': req.get_status_display(),
+                'url': reverse('supply:gso_request_detail', args=[req.id])
+            })
+    else:
+        # Department users can only search their own requests
+        requests = SupplyRequest.objects.filter(
+            requester=request.user
+        ).filter(
+            Q(request_id__icontains=query) |
+            Q(purpose__icontains=query) |
+            Q(item__name__icontains=query)
+        ).select_related('item')[:10]
+
+        for req in requests:
+            results.append({
+                'type': 'request',
+                'id': req.id,
+                'title': f'Request {req.request_id}',
+                'subtitle': f'{req.item.name}',
+                'status': req.get_status_display(),
+                'url': reverse('supply:request_detail', args=[req.id])
+            })
+
+    # Search in inventory items (if user has permission)
+    if request.user.userprofile.role == 'GSO':
+        items = SupplyItem.objects.filter(
+            Q(name__icontains=query) |
+            Q(description__icontains=query)
+        )[:10]
+
+        for item in items:
+            results.append({
+                'type': 'item',
+                'id': item.id,
+                'title': item.name,
+                'subtitle': f'{item.current_stock} {item.unit} available',
+                'status': 'Low Stock' if item.current_stock <= item.minimum_stock else 'In Stock',
+                'url': reverse('supply:inventory_detail', args=[item.id])
+            })
+
+    return JsonResponse({'results': results})
+
+
+@login_required
+def dashboard_widgets(request):
+    """API endpoint for dashboard widgets data"""
+    widget_type = request.GET.get('widget', '')
+
+    if widget_type == 'recent_activity':
+        # Get recent activity for the user
+        if request.user.userprofile.role == 'GSO':
+            # GSO sees all recent activity
+            recent_requests = SupplyRequest.objects.select_related(
+                'item', 'requester', 'approved_by', 'released_by'
+            ).order_by('-created_at')[:10]
+        else:
+            # Department users see only their requests
+            recent_requests = SupplyRequest.objects.filter(
+                requester=request.user
+            ).select_related('item', 'approved_by', 'released_by').order_by('-created_at')[:10]
+
+        activity_data = []
+        for req in recent_requests:
+            activity_data.append({
+                'id': req.id,
+                'request_id': req.request_id,
+                'item_name': req.item.name,
+                'quantity': req.quantity,
+                'unit': req.item.unit,
+                'status': req.get_status_display(),
+                'status_class': _get_status_class(req.status),
+                'created_at': req.created_at.strftime('%b %d, %Y'),
+                'department': req.department,
+                'requester': req.requester.get_full_name() or req.requester.username,
+            })
+
+        return JsonResponse({'data': activity_data})
+
+    elif widget_type == 'low_stock_alerts':
+        # Only GSO can see low stock alerts
+        if request.user.userprofile.role != 'GSO':
+            return JsonResponse({'data': []})
+
+        low_stock_items = SupplyItem.objects.filter(
+            current_stock__lte=F('minimum_stock')
+        ).order_by('current_stock')[:10]
+
+        alerts_data = []
+        for item in low_stock_items:
+            alerts_data.append({
+                'id': item.id,
+                'name': item.name,
+                'current_stock': item.current_stock,
+                'minimum_stock': item.minimum_stock,
+                'unit': item.unit,
+                'urgency': 'critical' if item.current_stock == 0 else 'warning'
+            })
+
+        return JsonResponse({'data': alerts_data})
+
+    elif widget_type == 'pending_approvals':
+        # Only GSO can see pending approvals
+        if request.user.userprofile.role != 'GSO':
+            return JsonResponse({'data': []})
+
+        pending_requests = SupplyRequest.objects.filter(
+            status='PENDING'
+        ).select_related('item', 'requester').order_by('created_at')[:10]
+
+        pending_data = []
+        for req in pending_requests:
+            pending_data.append({
+                'id': req.id,
+                'request_id': req.request_id,
+                'item_name': req.item.name,
+                'quantity': req.quantity,
+                'unit': req.item.unit,
+                'requester': req.requester.get_full_name() or req.requester.username,
+                'department': req.department,
+                'created_at': req.created_at.strftime('%b %d, %Y'),
+                'days_pending': (timezone.now().date() - req.created_at.date()).days
+            })
+
+        return JsonResponse({'data': pending_data})
+
+    elif widget_type == 'statistics':
+        # Get statistics based on user role
+        if request.user.userprofile.role == 'GSO':
+            # GSO sees system-wide statistics
+            stats = {
+                'total_requests': SupplyRequest.objects.count(),
+                'pending_requests': SupplyRequest.objects.filter(status='PENDING').count(),
+                'approved_requests': SupplyRequest.objects.filter(status='APPROVED').count(),
+                'released_requests': SupplyRequest.objects.filter(status='RELEASED').count(),
+                'total_items': SupplyItem.objects.count(),
+                'low_stock_items': SupplyItem.objects.filter(current_stock__lte=F('minimum_stock')).count(),
+            }
+        else:
+            # Department users see their own statistics
+            user_requests = SupplyRequest.objects.filter(requester=request.user)
+            stats = {
+                'total_requests': user_requests.count(),
+                'pending_requests': user_requests.filter(status='PENDING').count(),
+                'approved_requests': user_requests.filter(status='APPROVED').count(),
+                'released_requests': user_requests.filter(status='RELEASED').count(),
+            }
+
+        return JsonResponse({'data': stats})
+
+    return JsonResponse({'error': 'Invalid widget type'}, status=400)
+
+
+def _get_status_class(status):
+    """Helper function to get CSS class for status"""
+    status_classes = {
+        'PENDING': 'bg-yellow-100 text-yellow-800',
+        'APPROVED': 'bg-blue-100 text-blue-800',
+        'RELEASED': 'bg-green-100 text-green-800',
+        'REJECTED': 'bg-red-100 text-red-800',
+    }
+    return status_classes.get(status, 'bg-gray-100 text-gray-800')
+
+
+def _export_requests_report(requests, format_type, start_date, end_date):
+    """Export requests report in CSV or PDF format"""
+    import csv
+    from django.http import HttpResponse
+
+    if format_type == 'csv':
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = f'attachment; filename="requests_report_{start_date}_to_{end_date}.csv"'
+
+        writer = csv.writer(response)
+        writer.writerow([
+            'Request ID', 'Department', 'Requester', 'Item', 'Quantity', 'Unit',
+            'Purpose', 'Status', 'Created Date', 'Approved Date', 'Released Date',
+            'Approved By', 'Released By', 'Approval Remarks', 'Release Remarks'
+        ])
+
+        for req in requests:
+            writer.writerow([
+                req.request_id,
+                req.department,
+                req.requester.get_full_name() or req.requester.username,
+                req.item.name,
+                req.quantity,
+                req.item.unit,
+                req.purpose,
+                req.get_status_display(),
+                req.created_at.strftime('%Y-%m-%d %H:%M'),
+                req.approved_at.strftime('%Y-%m-%d %H:%M') if req.approved_at else '',
+                req.released_at.strftime('%Y-%m-%d %H:%M') if req.released_at else '',
+                req.approved_by.get_full_name() if req.approved_by else '',
+                req.released_by.get_full_name() if req.released_by else '',
+                req.approval_remarks,
+                req.release_remarks
+            ])
+
+        return response
+
+    elif format_type == 'pdf':
+        # For PDF export, we'll use a simple HTML to PDF approach
+        # In production, you might want to use libraries like reportlab or weasyprint
+        from django.template.loader import render_to_string
+        from django.http import HttpResponse
+
+        html_content = render_to_string('supply/reports/requests_pdf.html', {
+            'requests': requests,
+            'start_date': start_date,
+            'end_date': end_date,
+        })
+
+        response = HttpResponse(content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="requests_report_{start_date}_to_{end_date}.pdf"'
+
+        # For now, return HTML content as PDF placeholder
+        # In production, convert HTML to PDF using appropriate library
+        response.write(html_content.encode('utf-8'))
+        return response
+
+
+def _export_departmental_report(dept_stats, format_type, start_date, end_date):
+    """Export departmental usage report in CSV or PDF format"""
+    import csv
+    from django.http import HttpResponse
+
+    if format_type == 'csv':
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = f'attachment; filename="departmental_usage_{start_date}_to_{end_date}.csv"'
+
+        writer = csv.writer(response)
+        writer.writerow([
+            'Department', 'Total Requests', 'Pending Requests', 'Approved Requests',
+            'Released Requests', 'Rejected Requests', 'Total Quantity Released'
+        ])
+
+        for dept in dept_stats:
+            writer.writerow([
+                dept['department'],
+                dept['total_requests'],
+                dept['pending_requests'],
+                dept['approved_requests'],
+                dept['released_requests'],
+                dept['rejected_requests'],
+                dept['total_quantity_released'] or 0
+            ])
+
+        return response
+
+    elif format_type == 'pdf':
+        from django.template.loader import render_to_string
+        from django.http import HttpResponse
+
+        html_content = render_to_string('supply/reports/departmental_pdf.html', {
+            'dept_stats': dept_stats,
+            'start_date': start_date,
+            'end_date': end_date,
+        })
+
+        response = HttpResponse(content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="departmental_usage_{start_date}_to_{end_date}.pdf"'
+        response.write(html_content.encode('utf-8'))
+        return response
+
+
+def _export_inventory_report(items, format_type):
+    """Export inventory report in CSV or PDF format"""
+    import csv
+    from django.http import HttpResponse
+
+    if format_type == 'csv':
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="inventory_report.csv"'
+
+        writer = csv.writer(response)
+        writer.writerow([
+            'Item Name', 'Description', 'Unit', 'Current Stock', 'Minimum Stock',
+            'Stock Status', 'Total Transactions', 'Total In', 'Total Out', 'Adjustments'
+        ])
+
+        for item in items:
+            stock_status = 'Low Stock' if item.current_stock <= item.minimum_stock else 'Normal'
+            writer.writerow([
+                item.name,
+                item.description,
+                item.unit,
+                item.current_stock,
+                item.minimum_stock,
+                stock_status,
+                item.total_transactions or 0,
+                item.total_in or 0,
+                item.total_out or 0,
+                item.total_adjustments or 0
+            ])
+
+        return response
+
+    elif format_type == 'pdf':
+        from django.template.loader import render_to_string
+        from django.http import HttpResponse
+
+        html_content = render_to_string('supply/reports/inventory_pdf.html', {
+            'items': items,
+        })
+
+        response = HttpResponse(content_type='application/pdf')
+        response['Content-Disposition'] = 'attachment; filename="inventory_report.pdf"'
+        response.write(html_content.encode('utf-8'))
+        return response
+
+
+@login_required
+@role_required('GSO')
+def inventory_add(request):
+    """Add new supply item"""
+    if request.method == 'POST':
+        form = SupplyItemForm(request.POST)
+        if form.is_valid():
+            item = form.save()
+            
+            # Create initial stock transaction if stock > 0
+            if item.current_stock > 0:
+                InventoryTransaction.objects.create(
+                    item=item,
+                    transaction_type='IN',
+                    quantity=item.current_stock,
+                    performed_by=request.user,
+                    remarks=f"Initial stock for new item: {item.name}"
+                )
+            
+            messages.success(request, f'Supply item "{item.name}" added successfully!')
+            return redirect('supply:inventory')
+    else:
+        form = SupplyItemForm()
+    
+    return render(request, 'supply/inventory/add.html', {'form': form})
+
+
+@login_required
+@role_required('GSO')
+def inventory_edit(request, item_id):
+    """Edit supply item"""
+    item = get_object_or_404(SupplyItem, id=item_id)
+    
+    if request.method == 'POST':
+        old_stock = item.current_stock  # Capture old stock before form processing
+        form = SupplyItemForm(request.POST, instance=item)
+        if form.is_valid():
+            updated_item = form.save()
+            
+            # Create adjustment transaction if stock changed
+            if old_stock != updated_item.current_stock:
+                quantity_diff = updated_item.current_stock - old_stock
+                
+                InventoryTransaction.objects.create(
+                    item=updated_item,
+                    transaction_type='ADJUSTMENT',
+                    quantity=abs(quantity_diff),
+                    performed_by=request.user,
+                    remarks=f"Stock adjustment: {old_stock} → {updated_item.current_stock}"
+                )
+            
+            messages.success(request, f'Supply item "{updated_item.name}" updated successfully!')
+            return redirect('supply:inventory')
+    else:
+        form = SupplyItemForm(instance=item)
+    
+    return render(request, 'supply/inventory/edit.html', {'form': form, 'item': item})
+
+
+@login_required
+@role_required('GSO')
+def inventory_detail(request, item_id):
+    """View supply item details and transaction history"""
+    item = get_object_or_404(SupplyItem, id=item_id)
+    transactions = item.transactions.all().order_by('-created_at')
+    
+    # Pagination for transactions
+    paginator = Paginator(transactions, 10)
+    page_number = request.GET.get('page')
+    page_obj = paginator.get_page(page_number)
+    
+    context = {
+        'item': item,
+        'page_obj': page_obj,
+    }
+    
+    return render(request, 'supply/inventory/detail.html', context)
+
+
+@login_required
+@role_required('GSO')
+def inventory_adjust(request, item_id):
+    """Adjust inventory stock levels"""
+    item = get_object_or_404(SupplyItem, id=item_id)
+    
+    if request.method == 'POST':
+        form = StockAdjustmentForm(request.POST, item=item)
+        if form.is_valid():
+            adjustment_type = form.cleaned_data['adjustment_type']
+            quantity = form.cleaned_data['quantity']
+            remarks = form.cleaned_data['remarks']
+            
+            with transaction.atomic():
+                # Update item stock
+                if adjustment_type == 'IN':
+                    item.current_stock += quantity
+                elif adjustment_type == 'OUT':
+                    item.current_stock -= quantity
+                elif adjustment_type == 'ADJUSTMENT':
+                    # For adjustments, quantity represents the new total
+                    old_stock = item.current_stock
+                    item.current_stock = quantity
+                    quantity = abs(quantity - old_stock)
+                
+                item.save()
+                
+                # Create transaction record
+                InventoryTransaction.objects.create(
+                    item=item,
+                    transaction_type=adjustment_type,
+                    quantity=quantity,
+                    performed_by=request.user,
+                    remarks=remarks
+                )
+            
+            messages.success(request, f'Stock adjustment completed for "{item.name}"!')
+            return redirect('supply:inventory_detail', item_id=item.id)
+    else:
+        form = StockAdjustmentForm(item=item)
+    
+    return render(request, 'supply/inventory/adjust.html', {'form': form, 'item': item})
+
+
+@login_required
+@role_required('GSO')
+def inventory_delete(request, item_id):
+    """Delete supply item"""
+    item = get_object_or_404(SupplyItem, id=item_id)
+    
+    if request.method == 'POST':
+        item_name = item.name
+        item.delete()
+        messages.success(request, f'Supply item "{item_name}" deleted successfully!')
+        return redirect('supply:inventory')
+    
+    return render(request, 'supply/inventory/delete.html', {'item': item})
+
+
+@login_required
+@role_required('GSO')
+def low_stock_alerts(request):
+    """View low stock alerts"""
+    low_stock_items = SupplyItem.objects.filter(current_stock__lte=F('minimum_stock')).order_by('current_stock')
+    
+    context = {
+        'low_stock_items': low_stock_items,
+    }
+    
+    return render(request, 'supply/inventory/low_stock.html', context)
+
+
+@login_required
+@role_required('GSO')
+def inventory_transactions(request):
+    """View all inventory transactions"""
+    transactions = InventoryTransaction.objects.select_related('item', 'performed_by').order_by('-created_at')
+    
+    # Filter by item if specified
+    item_id = request.GET.get('item')
+    if item_id:
+        transactions = transactions.filter(item_id=item_id)
+    
+    # Filter by transaction type
+    transaction_type = request.GET.get('type')
+    if transaction_type:
+        transactions = transactions.filter(transaction_type=transaction_type)
+    
+    # Pagination
+    paginator = Paginator(transactions, 20)
+    page_number = request.GET.get('page')
+    page_obj = paginator.get_page(page_number)
+    
+    # Get items for filter dropdown
+    items = SupplyItem.objects.all().order_by('name')
+    
+    context = {
+        'page_obj': page_obj,
+        'items': items,
+        'selected_item': item_id,
+        'selected_type': transaction_type,
+        'transaction_types': InventoryTransaction.TRANSACTION_TYPES,
+    }
+    
+    return render(request, 'supply/inventory/transactions.html', context)
+
+# Supply Request Views
+
+@login_required
+def request_create(request):
+    """Create a new supply request"""
+    if request.method == 'POST':
+        form = SupplyRequestForm(request.POST, user=request.user)
+        if form.is_valid():
+            supply_request = form.save()
+            messages.success(request, f'Supply request {supply_request.request_id} submitted successfully!')
+            
+            # Return HTMX response if it's an HTMX request
+            if request.headers.get('HX-Request'):
+                return render(request, 'supply/requests/create_success.html', {
+                    'request': supply_request
+                })
+            
+            return redirect('supply:request_detail', request_id=supply_request.id)
+    else:
+        form = SupplyRequestForm(user=request.user)
+    
+    context = {
+        'form': form,
+        'available_items': SupplyItem.objects.filter(current_stock__gt=0).order_by('name')
+    }
+    
+    return render(request, 'supply/requests/create.html', context)
+
+
+@login_required
+def request_history(request):
+    """View request history for department users"""
+    # Get filter parameters
+    status_filter = request.GET.get('status', '')
+    search_query = request.GET.get('search', '')
+    
+    # Base queryset - only user's own requests for department users
+    if hasattr(request.user, 'userprofile') and request.user.userprofile.role == 'GSO':
+        requests = SupplyRequest.objects.all()
+    else:
+        requests = SupplyRequest.objects.filter(requester=request.user)
+    
+    # Apply filters
+    if status_filter:
+        requests = requests.filter(status=status_filter)
+    
+    if search_query:
+        requests = requests.filter(
+            Q(request_id__icontains=search_query) |
+            Q(item__name__icontains=search_query) |
+            Q(purpose__icontains=search_query)
+        )
+    
+    requests = requests.select_related('item', 'requester', 'approved_by', 'released_by').order_by('-created_at')
+    
+    # Pagination
+    paginator = Paginator(requests, 10)
+    page_number = request.GET.get('page')
+    page_obj = paginator.get_page(page_number)
+    
+    # Create filter form
+    filter_form = RequestFilterForm(initial={
+        'status': status_filter,
+        'search': search_query
+    })
+    
+    context = {
+        'page_obj': page_obj,
+        'filter_form': filter_form,
+        'status_filter': status_filter,
+        'search_query': search_query,
+    }
+    
+    # Return partial template for HTMX requests
+    if request.headers.get('HX-Request'):
+        return render(request, 'supply/requests/history_list.html', context)
+    
+    return render(request, 'supply/requests/history.html', context)
+
+
+@login_required
+def request_detail(request, request_id):
+    """View detailed information about a supply request"""
+    supply_request = get_object_or_404(SupplyRequest, id=request_id)
+    
+    # Check permissions - users can only view their own requests unless they're GSO
+    if (hasattr(request.user, 'userprofile') and request.user.userprofile.role != 'GSO' 
+        and supply_request.requester != request.user):
+        messages.error(request, "You don't have permission to view this request.")
+        return redirect('supply:request_history')
+    
+    context = {
+        'request': supply_request,
+    }
+    
+    return render(request, 'supply/requests/detail.html', context)
+
+
+@login_required
+def item_info(request):
+    """HTMX endpoint to get item information for request form"""
+    item_id = request.GET.get('item')
+    
+    if item_id:
+        try:
+            item = SupplyItem.objects.get(id=item_id)
+            context = {
+                'item': item,
+            }
+            return render(request, 'supply/requests/item_info.html', context)
+        except SupplyItem.DoesNotExist:
+            pass
+    
+    return HttpResponse("")
+
+
+@login_required
+def request_status_update(request):
+    """HTMX endpoint for real-time status updates"""
+    request_ids = request.GET.get('request_ids', '').split(',')
+    
+    if request_ids and request_ids[0]:
+        requests = SupplyRequest.objects.filter(id__in=request_ids).select_related('item')
+        context = {
+            'requests': requests,
+        }
+        return render(request, 'supply/requests/status_updates.html', context)
+    
+    return HttpResponse("")
+
+
+@login_required
+@role_required('GSO')
+def gso_request_detail(request, request_id):
+    """GSO view for detailed request information"""
+    supply_request = get_object_or_404(SupplyRequest, id=request_id)
+    
+    context = {
+        'request': supply_request,
+        'can_approve': supply_request.status == 'PENDING',
+        'can_release': supply_request.status == 'APPROVED',
+        'inventory_available': supply_request.item.can_fulfill_quantity(supply_request.quantity),
+    }
+    
+    return render(request, 'supply/gso/request_detail.html', context)
+
+
+@login_required
+@role_required('GSO')
+def batch_operations(request):
+    """Handle batch operations on multiple requests"""
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        request_ids = request.POST.getlist('selected_requests')
+        
+        if not request_ids:
+            messages.error(request, 'No requests selected.')
+            return redirect('supply:gso_dashboard')
+        
+        requests_to_process = SupplyRequest.objects.filter(id__in=request_ids)
+        
+        if action == 'bulk_approve':
+            approved_count = 0
+            failed_count = 0
+            
+            for req in requests_to_process:
+                if req.status == 'PENDING' and req.item.can_fulfill_quantity(req.quantity):
+                    if req.approve(request.user, "Bulk approval"):
+                        approved_count += 1
+                    else:
+                        failed_count += 1
+                else:
+                    failed_count += 1
+            
+            if approved_count > 0:
+                messages.success(request, f'Successfully approved {approved_count} request(s).')
+                # Log bulk approval
+                approved_requests = [req for req in requests_to_process if req.status == 'APPROVED']
+                log_bulk_operation(
+                    user=request.user,
+                    action_type='APPROVE',
+                    objects=approved_requests,
+                    request=request,
+                    additional_data={'approval_remarks': 'Bulk approval'}
+                )
+            if failed_count > 0:
+                messages.warning(request, f'Failed to approve {failed_count} request(s) due to insufficient stock or invalid status.')
+        
+        elif action == 'bulk_reject':
+            rejection_reason = request.POST.get('rejection_reason', 'Bulk rejection')
+            rejected_count = 0
+
+            for req in requests_to_process:
+                if req.status == 'PENDING':
+                    if req.reject(request.user, rejection_reason):
+                        rejected_count += 1
+
+            if rejected_count > 0:
+                messages.success(request, f'Successfully rejected {rejected_count} request(s).')
+
+        elif action == 'bulk_release':
+            release_notes = request.POST.get('release_notes', 'Bulk release')
+            released_count = 0
+            failed_count = 0
+
+            for req in requests_to_process:
+                if req.status == 'APPROVED' and req.item.can_fulfill_quantity(req.quantity):
+                    if req.release(request.user, release_notes):
+                        # Send notification to department user
+                        _send_release_notification(req)
+                        released_count += 1
+                    else:
+                        failed_count += 1
+                else:
+                    failed_count += 1
+
+            if released_count > 0:
+                messages.success(request, f'Successfully released {released_count} request(s).')
+            if failed_count > 0:
+                messages.warning(request, f'Failed to release {failed_count} request(s) due to insufficient stock or invalid status.')
+
+        # Return HTMX response if it's an HTMX request
+        if request.headers.get('HX-Request'):
+            processed_count = approved_count if action == 'bulk_approve' else (rejected_count if action == 'bulk_reject' else released_count)
+            return render(request, 'supply/gso/batch_success.html', {
+                'action': action,
+                'processed_count': processed_count
+            })
+    
+    return redirect('supply:gso_dashboard')
+
+
+@login_required
+@role_required('GSO')
+def approve_request(request, request_id):
+    """Approve a single supply request"""
+    supply_request = get_object_or_404(SupplyRequest, id=request_id)
+    
+    if request.method == 'POST':
+        if supply_request.status == 'PENDING':
+            remarks = request.POST.get('approval_remarks', '')
+            
+            if supply_request.item.can_fulfill_quantity(supply_request.quantity):
+                if supply_request.approve(request.user, remarks):
+                    messages.success(request, f'Request {supply_request.request_id} approved successfully.')
+
+                    # Log audit event
+                    log_request_action(
+                        user=request.user,
+                        action_type='APPROVE',
+                        supply_request=supply_request,
+                        request=request,
+                        additional_data={'approval_remarks': remarks}
+                    )
+
+                    # Send notification to department user
+                    _send_approval_notification(supply_request, 'approved')
+                    
+                    # Return HTMX response with updated page
+                    if request.headers.get('HX-Request'):
+                        return render(request, 'supply/gso/request_detail.html', {
+                            'request': supply_request,
+                            'can_approve': False,
+                            'can_release': True,
+                            'inventory_available': supply_request.item.can_fulfill_quantity(supply_request.quantity),
+                        })
+                else:
+                    messages.error(request, 'Failed to approve request.')
+            else:
+                messages.error(request, 'Cannot approve request: insufficient stock available.')
+        else:
+            messages.error(request, 'Request cannot be approved in its current status.')
+    
+    # Return to request detail page
+    return redirect('supply:gso_request_detail', request_id=request_id)
+
+
+@login_required
+@role_required('GSO')
+def reject_request(request, request_id):
+    """Reject a single supply request"""
+    supply_request = get_object_or_404(SupplyRequest, id=request_id)
+    
+    if request.method == 'POST':
+        if supply_request.status == 'PENDING':
+            remarks = request.POST.get('rejection_remarks', '')
+            
+            if not remarks.strip():
+                messages.error(request, 'Rejection reason is required.')
+                # Return error response for HTMX
+                if request.headers.get('HX-Request'):
+                    return render(request, 'supply/gso/approval_error.html', {
+                        'error_message': 'Rejection reason is required.'
+                    })
+            else:
+                if supply_request.reject(request.user, remarks):
+                    messages.success(request, f'Request {supply_request.request_id} rejected.')
+
+                    # Log audit event
+                    log_request_action(
+                        user=request.user,
+                        action_type='REJECT',
+                        supply_request=supply_request,
+                        request=request,
+                        additional_data={'rejection_remarks': remarks}
+                    )
+
+                    # Send notification to department user
+                    _send_approval_notification(supply_request, 'rejected')
+                    
+                    # Return HTMX response with updated page
+                    if request.headers.get('HX-Request'):
+                        return render(request, 'supply/gso/request_detail.html', {
+                            'request': supply_request,
+                            'can_approve': False,
+                            'can_release': False,
+                            'inventory_available': supply_request.item.can_fulfill_quantity(supply_request.quantity),
+                        })
+                else:
+                    messages.error(request, 'Failed to reject request.')
+        else:
+            messages.error(request, 'Request cannot be rejected in its current status.')
+    
+    # Return to request detail page
+    return redirect('supply:gso_request_detail', request_id=request_id)
+
+
+@login_required
+@role_required('GSO')
+def release_request(request, request_id):
+    """Release supplies for an approved request"""
+    supply_request = get_object_or_404(SupplyRequest, id=request_id)
+
+    if request.method == 'POST':
+        if supply_request.status == 'APPROVED':
+            remarks = request.POST.get('release_remarks', '')
+
+            if supply_request.item.can_fulfill_quantity(supply_request.quantity):
+                if supply_request.release(request.user, remarks):
+                    messages.success(request, f'Supplies for request {supply_request.request_id} released successfully.')
+
+                    # Log audit event
+                    log_request_action(
+                        user=request.user,
+                        action_type='RELEASE',
+                        supply_request=supply_request,
+                        request=request,
+                        additional_data={'release_remarks': remarks}
+                    )
+
+                    # Send notification to department user
+                    _send_release_notification(supply_request)
+
+                    # Return HTMX response with updated page
+                    if request.headers.get('HX-Request'):
+                        return render(request, 'supply/gso/request_detail.html', {
+                            'request': supply_request,
+                            'can_approve': False,
+                            'can_release': False,
+                            'inventory_available': supply_request.item.can_fulfill_quantity(supply_request.quantity),
+                        })
+                else:
+                    messages.error(request, 'Failed to release supplies.')
+                    # Return error response for HTMX
+                    if request.headers.get('HX-Request'):
+                        return render(request, 'supply/gso/release_error.html', {
+                            'error_message': 'Failed to release supplies. Please try again.'
+                        })
+            else:
+                error_msg = f'Cannot release supplies: insufficient stock available. Current stock: {supply_request.item.current_stock}, Requested: {supply_request.quantity}'
+                messages.error(request, error_msg)
+                # Return error response for HTMX
+                if request.headers.get('HX-Request'):
+                    return render(request, 'supply/gso/release_error.html', {
+                        'error_message': error_msg
+                    })
+        else:
+            error_msg = 'Request must be approved before supplies can be released.'
+            messages.error(request, error_msg)
+            # Return error response for HTMX
+            if request.headers.get('HX-Request'):
+                return render(request, 'supply/gso/release_error.html', {
+                    'error_message': error_msg
+                })
+
+    # Return to request detail page
+    return redirect('supply:gso_request_detail', request_id=request_id)
+
+
+def _send_approval_notification(supply_request, action):
+    """Send notification to department user about request status change"""
+    try:
+        subject = f'Supply Request {supply_request.request_id} {action.title()}'
+
+        if action == 'approved':
+            message = f"""
+Dear {supply_request.requester.get_full_name() or supply_request.requester.username},
+
+Your supply request has been approved.
+
+Request Details:
+- Request ID: {supply_request.request_id}
+- Item: {supply_request.item.name}
+- Quantity: {supply_request.quantity} {supply_request.item.unit}
+- Purpose: {supply_request.purpose}
+- Approved by: {supply_request.approved_by.get_full_name() or supply_request.approved_by.username}
+- Approved on: {supply_request.approved_at.strftime('%B %d, %Y at %I:%M %p')}
+
+{f'Remarks: {supply_request.approval_remarks}' if supply_request.approval_remarks else ''}
+
+Your supplies will be released soon. You will receive another notification when they are ready for pickup.
+
+Best regards,
+General Services Office
+Municipal Supply Request and Release Management System
+            """
+        elif action == 'rejected':
+            message = f"""
+Dear {supply_request.requester.get_full_name() or supply_request.requester.username},
+
+Your supply request has been rejected.
+
+Request Details:
+- Request ID: {supply_request.request_id}
+- Item: {supply_request.item.name}
+- Quantity: {supply_request.quantity} {supply_request.item.unit}
+- Purpose: {supply_request.purpose}
+- Rejected by: {supply_request.approved_by.get_full_name() or supply_request.approved_by.username}
+- Rejected on: {supply_request.approved_at.strftime('%B %d, %Y at %I:%M %p')}
+
+Reason for rejection: {supply_request.approval_remarks}
+
+If you have questions about this decision, please contact the General Services Office.
+
+Best regards,
+General Services Office
+Municipal Supply Request and Release Management System
+            """
+
+        # Send email notification if email is configured
+        if hasattr(settings, 'EMAIL_HOST') and supply_request.requester.email:
+            send_mail(
+                subject,
+                message,
+                settings.DEFAULT_FROM_EMAIL if hasattr(settings, 'DEFAULT_FROM_EMAIL') else 'noreply@msrrms.local',
+                [supply_request.requester.email],
+                fail_silently=True,
+            )
+
+        # For now, we'll just add a message that can be displayed in the interface
+        # In a real system, this could be stored in a notifications table
+
+    except Exception as e:
+        # Log the error but don't fail the approval process
+        print(f"Failed to send notification: {e}")
+
+
+def _send_release_notification(supply_request):
+    """Send notification to department user about supply release"""
+    try:
+        subject = f'Supply Request {supply_request.request_id} - Supplies Released'
+
+        message = f"""
+Dear {supply_request.requester.get_full_name() or supply_request.requester.username},
+
+Your requested supplies have been released and are ready for pickup.
+
+Request Details:
+- Request ID: {supply_request.request_id}
+- Item: {supply_request.item.name}
+- Quantity: {supply_request.quantity} {supply_request.item.unit}
+- Purpose: {supply_request.purpose}
+- Released by: {supply_request.released_by.get_full_name() or supply_request.released_by.username}
+- Released on: {supply_request.released_at.strftime('%B %d, %Y at %I:%M %p')}
+
+{f'Release Notes: {supply_request.release_remarks}' if supply_request.release_remarks else ''}
+
+Please coordinate with the General Services Office to arrange pickup of your supplies.
+
+Best regards,
+General Services Office
+Municipal Supply Request and Release Management System
+        """
+
+        # Send email notification if email is configured
+        if hasattr(settings, 'EMAIL_HOST') and supply_request.requester.email:
+            send_mail(
+                subject,
+                message,
+                settings.DEFAULT_FROM_EMAIL if hasattr(settings, 'DEFAULT_FROM_EMAIL') else 'noreply@msrrms.local',
+                [supply_request.requester.email],
+                fail_silently=True,
+            )
+
+        # For now, we'll just add a message that can be displayed in the interface
+        # In a real system, this could be stored in a notifications table
+
+    except Exception as e:
+        # Log the error but don't fail the release process
+        print(f"Failed to send release notification: {e}")
