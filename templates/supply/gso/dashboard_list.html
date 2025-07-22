@@ -1,52 +1,71 @@
 <!-- Request List Table -->
-<div class="bg-white shadow rounded-lg overflow-hidden">
+<div class="bg-white rounded-xl shadow-lg border border-gray-100 overflow-hidden">
     {% if page_obj.object_list %}
-    <div class="px-4 py-5 sm:p-6">
-        <div class="flex items-center justify-between mb-4">
-            <h3 class="text-lg font-medium text-gray-900">
-                Supply Requests
-                <span class="text-sm text-gray-500">({{ page_obj.paginator.count }} total)</span>
-            </h3>
-            
-            <!-- Select All Checkbox -->
-            <div class="flex items-center">
-                <input type="checkbox" 
-                       id="select-all"
-                       @change="toggleAll($event.target.checked)"
-                       class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded">
-                <label for="select-all" class="ml-2 text-sm text-gray-700">Select All</label>
+    <div class="px-6 py-5">
+        <div class="flex items-center justify-between mb-6">
+            <div>
+                <h3 class="text-xl font-semibold text-gray-900">
+                    Supply Requests
+                </h3>
+                <p class="text-sm text-gray-500 mt-1">
+                    {{ page_obj.paginator.count }} total request{{ page_obj.paginator.count|pluralize }}
+                </p>
+            </div>
+
+            <!-- Bulk Actions -->
+            <div class="flex items-center space-x-4">
+                <!-- Select All Checkbox -->
+                <div class="flex items-center">
+                    <input type="checkbox"
+                           id="select-all"
+                           @change="toggleAll($event.target.checked)"
+                           class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded transition-colors duration-200">
+                    <label for="select-all" class="ml-2 text-sm font-medium text-gray-700">Select All</label>
+                </div>
+
+                <!-- Bulk Actions Button -->
+                <div x-show="selectedRequests.length > 0" x-transition class="flex items-center space-x-2">
+                    <span class="text-sm text-gray-600" x-text="selectedRequests.length + ' selected'"></span>
+                    <button @click="showBulkActions = !showBulkActions"
+                            class="inline-flex items-center px-3 py-2 border border-gray-300 shadow-sm text-sm leading-4 font-medium rounded-lg text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors duration-200">
+                        Bulk Actions
+                        <svg class="ml-2 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                        </svg>
+                    </button>
+                </div>
             </div>
         </div>
         
-        <div class="overflow-x-auto">
+        <div class="overflow-x-auto rounded-lg border border-gray-200">
             <table class="min-w-full divide-y divide-gray-200">
-                <thead class="bg-gray-50">
+                <thead class="bg-gradient-to-r from-gray-50 to-gray-100">
                     <tr>
-                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Select
+                        <th scope="col" class="px-6 py-4 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                            <span class="sr-only">Select</span>
                         </th>
-                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        <th scope="col" class="px-6 py-4 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                             Request ID
                         </th>
-                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        <th scope="col" class="px-6 py-4 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                             Department
                         </th>
-                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        <th scope="col" class="px-6 py-4 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                             Requester
                         </th>
-                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Item
+                        <th scope="col" class="px-6 py-4 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                            Item Details
                         </th>
-                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        <th scope="col" class="px-6 py-4 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                             Quantity
                         </th>
-                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        <th scope="col" class="px-6 py-4 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                             Status
                         </th>
-                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Date Submitted
+                        <th scope="col" class="px-6 py-4 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                            Date
                         </th>
-                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        <th scope="col" class="px-6 py-4 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                             Actions
                         </th>
                     </tr>

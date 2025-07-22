@@ -1,6 +1,6 @@
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth import login
+from django.contrib.auth import login, logout
 from django.contrib import messages
 from django.http import HttpResponse, JsonResponse
 from django.urls import reverse
@@ -1546,3 +1546,17 @@ Municipal Supply Request and Release Management System
     except Exception as e:
         # Log the error but don't fail the release process
         print(f"Failed to send release notification: {e}")
+
+
+def landing_page(request):
+    """Landing page for non-authenticated users"""
+    if request.user.is_authenticated:
+        return redirect('supply:dashboard')
+    return render(request, 'landing.html')
+
+
+def custom_logout(request):
+    """Custom logout view that handles both GET and POST requests"""
+    logout(request)
+    messages.success(request, 'You have been successfully logged out.')
+    return redirect('supply:landing_page')

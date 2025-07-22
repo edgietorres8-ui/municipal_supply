@@ -140,5 +140,5 @@ TEMPLATES[0]['DIRS'] = [BASE_DIR / 'templates']
 
 # Login/Logout URLs
 LOGIN_URL = '/login/'
-LOGIN_REDIRECT_URL = '/'
+LOGIN_REDIRECT_URL = '/dashboard/'
 LOGOUT_REDIRECT_URL = '/login/'

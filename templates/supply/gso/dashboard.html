@@ -2,99 +2,104 @@
 
 {% block title %}GSO Dashboard - MSRRMS{% endblock %}
 
-{% block content %}
-<div x-data="gsoDashboard()">
-    <h3 class="text-gray-700 text-3xl font-medium">GSO Dashboard</h3>
+{% block page_title %}GSO Dashboard{% endblock %}
+{% block mobile_title %}GSO Dashboard{% endblock %}
 
-    <!-- Statistics Cards -->
-    <div class="mt-4">
-        <div class="flex flex-wrap -mx-6">
-            <div class="w-full md:w-1/2 xl:w-1/5 px-6">
-                <div class="bg-white rounded-lg shadow-sm p-5">
-                    <div class="flex items-center">
-                        <div class="flex-shrink-0">
-                            <svg class="h-6 w-6 text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                            </svg>
-                        </div>
-                        <div class="ml-5 w-0 flex-1">
-                            <dl>
-                                <dt class="text-sm font-medium text-gray-500 truncate">Total Requests</dt>
-                                <dd class="text-lg font-medium text-gray-900">{{ total_requests }}</dd>
-                            </dl>
-                        </div>
-                    </div>
+{% block content %}
+<div x-data="gsoDashboard()" class="space-y-6">
+    <!-- Header Section -->
+    <div class="bg-gradient-to-r from-blue-600 to-blue-800 rounded-xl shadow-lg p-6 text-white">
+        <div class="flex items-center justify-between">
+            <div>
+                <h1 class="text-3xl font-bold">GSO Dashboard</h1>
+                <p class="text-blue-100 mt-1">Manage supply requests and inventory</p>
+            </div>
+            <div class="hidden md:flex items-center space-x-4">
+                <div class="text-center">
+                    <div class="text-2xl font-bold">{{ total_requests }}</div>
+                    <div class="text-blue-200 text-sm">Total Requests</div>
                 </div>
             </div>
+        </div>
+    </div>
 
-            <div class="w-full md:w-1/2 xl:w-1/5 px-6 mt-6 md:mt-0">
-                <div class="bg-white rounded-lg shadow-sm p-5">
-                    <div class="flex items-center">
-                        <div class="flex-shrink-0">
+    <!-- Statistics Cards -->
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <!-- Pending Requests Card -->
+        <div class="bg-white rounded-xl shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 border-l-4 border-yellow-500">
+            <div class="p-6">
+                <div class="flex items-center">
+                    <div class="flex-shrink-0">
+                        <div class="w-12 h-12 bg-yellow-100 rounded-lg flex items-center justify-center">
                             <svg class="h-6 w-6 text-yellow-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                             </svg>
                         </div>
-                        <div class="ml-5 w-0 flex-1">
-                            <dl>
-                                <dt class="text-sm font-medium text-gray-500 truncate">Pending</dt>
-                                <dd class="text-lg font-medium text-yellow-600">{{ pending_requests }}</dd>
-                            </dl>
-                        </div>
+                    </div>
+                    <div class="ml-4 flex-1">
+                        <div class="text-sm font-medium text-gray-500 uppercase tracking-wide">Pending</div>
+                        <div class="text-2xl font-bold text-gray-900">{{ pending_requests }}</div>
+                        <div class="text-xs text-gray-500 mt-1">Awaiting approval</div>
                     </div>
                 </div>
             </div>
+        </div>
 
-            <div class="w-full md:w-1/2 xl:w-1/5 px-6 mt-6 xl:mt-0">
-                <div class="bg-white rounded-lg shadow-sm p-5">
-                    <div class="flex items-center">
-                        <div class="flex-shrink-0">
+        <!-- Approved Requests Card -->
+        <div class="bg-white rounded-xl shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 border-l-4 border-blue-500">
+            <div class="p-6">
+                <div class="flex items-center">
+                    <div class="flex-shrink-0">
+                        <div class="w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center">
                             <svg class="h-6 w-6 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                             </svg>
                         </div>
-                        <div class="ml-5 w-0 flex-1">
-                            <dl>
-                                <dt class="text-sm font-medium text-gray-500 truncate">Approved</dt>
-                                <dd class="text-lg font-medium text-blue-600">{{ approved_requests }}</dd>
-                            </dl>
-                        </div>
+                    </div>
+                    <div class="ml-4 flex-1">
+                        <div class="text-sm font-medium text-gray-500 uppercase tracking-wide">Approved</div>
+                        <div class="text-2xl font-bold text-gray-900">{{ approved_requests }}</div>
+                        <div class="text-xs text-gray-500 mt-1">Ready for release</div>
                     </div>
                 </div>
             </div>
+        </div>
 
-            <div class="w-full md:w-1/2 xl:w-1/5 px-6 mt-6 xl:mt-0">
-                <div class="bg-white rounded-lg shadow-sm p-5">
-                    <div class="flex items-center">
-                        <div class="flex-shrink-0">
+        <!-- Released Requests Card -->
+        <div class="bg-white rounded-xl shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 border-l-4 border-green-500">
+            <div class="p-6">
+                <div class="flex items-center">
+                    <div class="flex-shrink-0">
+                        <div class="w-12 h-12 bg-green-100 rounded-lg flex items-center justify-center">
                             <svg class="h-6 w-6 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
                             </svg>
                         </div>
-                        <div class="ml-5 w-0 flex-1">
-                            <dl>
-                                <dt class="text-sm font-medium text-gray-500 truncate">Released</dt>
-                                <dd class="text-lg font-medium text-green-600">{{ released_requests }}</dd>
-                            </dl>
-                        </div>
+                    </div>
+                    <div class="ml-4 flex-1">
+                        <div class="text-sm font-medium text-gray-500 uppercase tracking-wide">Released</div>
+                        <div class="text-2xl font-bold text-gray-900">{{ released_requests }}</div>
+                        <div class="text-xs text-gray-500 mt-1">Completed</div>
                     </div>
                 </div>
             </div>
+        </div>
 
-            <div class="w-full md:w-1/2 xl:w-1/5 px-6 mt-6 xl:mt-0">
-                <div class="bg-white rounded-lg shadow-sm p-5">
-                    <div class="flex items-center">
-                        <div class="flex-shrink-0">
+        <!-- Rejected Requests Card -->
+        <div class="bg-white rounded-xl shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 border-l-4 border-red-500">
+            <div class="p-6">
+                <div class="flex items-center">
+                    <div class="flex-shrink-0">
+                        <div class="w-12 h-12 bg-red-100 rounded-lg flex items-center justify-center">
                             <svg class="h-6 w-6 text-red-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                             </svg>
                         </div>
-                        <div class="ml-5 w-0 flex-1">
-                            <dl>
-                                <dt class="text-sm font-medium text-gray-500 truncate">Rejected</dt>
-                                <dd class="text-lg font-medium text-red-600">{{ rejected_requests }}</dd>
-                            </dl>
-                        </div>
+                    </div>
+                    <div class="ml-4 flex-1">
+                        <div class="text-sm font-medium text-gray-500 uppercase tracking-wide">Rejected</div>
+                        <div class="text-2xl font-bold text-gray-900">{{ rejected_requests }}</div>
+                        <div class="text-xs text-gray-500 mt-1">Declined</div>
                     </div>
                 </div>
             </div>
@@ -102,47 +107,89 @@
     </div>
 
     <!-- Filters and Controls -->
-    <div class="bg-white shadow rounded-lg mb-6">
-        <div class="px-4 py-5 sm:p-6">
-            <form hx-get="{% url 'supply:gso_dashboard' %}" 
-                  hx-target="#request-list" 
+    <div class="bg-white rounded-xl shadow-lg border border-gray-100">
+        <div class="px-6 py-5">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-lg font-semibold text-gray-900">Filter Requests</h3>
+                <div class="flex items-center space-x-2">
+                    <div id="loading-indicator" class="htmx-indicator">
+                        <svg class="animate-spin h-5 w-5 text-blue-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                    </div>
+                </div>
+            </div>
+
+            <form hx-get="{% url 'supply:gso_dashboard' %}"
+                  hx-target="#request-list"
                   hx-trigger="change, submit"
                   hx-indicator="#loading-indicator"
-                  class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                
+                  class="grid grid-cols-1 md:grid-cols-4 gap-4">
+
                 <!-- Status Filter -->
-                <div class="flex-1 min-w-0">
-                    <label for="status" class="block text-sm font-medium text-gray-700">Status</label>
-                    <select name="status" id="status" 
-                           class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm">
-                        <option value="" {% if not status_filter %}selected{% endif %}>All</option>
-                        {% for status_val, status_display in statuses %}
+                <div class="space-y-2">
+                    <label for="status" class="block text-sm font-medium text-gray-700">
+                        <svg class="inline h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        Status
+                    </label>
+                    <select name="status" id="status"
+                           class="block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm">
+                        <option value="" {% if not status_filter %}selected{% endif %}>All Statuses</option>
+                        {% for status_val, status_display in status_choices %}
                         <option value="{{ status_val }}" {% if status_val == status_filter %}selected{% endif %}>{{ status_display }}</option>
                         {% endfor %}
                     </select>
                 </div>
 
                 <!-- Department Filter -->
-                <div class="flex-1 min-w-0">
-                    <label for="department" class="block text-sm font-medium text-gray-700">Department</label>
-                    <select name="department" id="department" 
-                           class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm">
-                        <option value="" {% if not department_filter %}selected{% endif %}>All</option>
+                <div class="space-y-2">
+                    <label for="department" class="block text-sm font-medium text-gray-700">
+                        <svg class="inline h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                        </svg>
+                        Department
+                    </label>
+                    <select name="department" id="department"
+                           class="block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm">
+                        <option value="" {% if not department_filter %}selected{% endif %}>All Departments</option>
                         {% for department in departments %}
-                        <option value="{{ department.id }}" {% if department.id == department_filter %}selected{% endif %}>{{ department.name }}</option>
+                        <option value="{{ department }}" {% if department == department_filter %}selected{% endif %}>{{ department }}</option>
                         {% endfor %}
                     </select>
                 </div>
 
+                <!-- Search -->
+                <div class="space-y-2">
+                    <label for="search" class="block text-sm font-medium text-gray-700">
+                        <svg class="inline h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                        </svg>
+                        Search
+                    </label>
+                    <input type="text" name="search" id="search" value="{{ search_query }}"
+                           placeholder="Search requests..."
+                           class="block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm">
+                </div>
+
                 <!-- Sort -->
-                <div class="flex-1 min-w-0">
-                    <label for="sort" class="block text-sm font-medium text-gray-700">Sort By</label>
-                    <select name="sort" id="sort" 
-                           class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm">
-                        <option value="-created_at" {% if sort_by == '-created_at' %}selected{% endif %}>Newest</option>
-                        <option value="created_at" {% if sort_by == 'created_at' %}selected{% endif %}>Oldest</option>
+                <div class="space-y-2">
+                    <label for="sort" class="block text-sm font-medium text-gray-700">
+                        <svg class="inline h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12" />
+                        </svg>
+                        Sort By
+                    </label>
+                    <select name="sort" id="sort"
+                           class="block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm">
+                        <option value="-created_at" {% if sort_by == '-created_at' %}selected{% endif %}>Newest First</option>
+                        <option value="created_at" {% if sort_by == 'created_at' %}selected{% endif %}>Oldest First</option>
                         <option value="item__name" {% if sort_by == 'item__name' %}selected{% endif %}>Item A-Z</option>
                         <option value="-item__name" {% if sort_by == '-item__name' %}selected{% endif %}>Item Z-A</option>
+                        <option value="department" {% if sort_by == 'department' %}selected{% endif %}>Department A-Z</option>
+                        <option value="-department" {% if sort_by == '-department' %}selected{% endif %}>Department Z-A</option>
                     </select>
                 </div>
             </form>

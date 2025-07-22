@@ -4,7 +4,8 @@ from . import views
 app_name = 'supply'
 
 urlpatterns = [
-    path('', views.dashboard, name='dashboard'),
+    path('', views.landing_page, name='landing_page'),
+    path('dashboard/', views.dashboard, name='dashboard'),
     path('register/', views.register, name='register'),
     path('profile/', views.profile, name='profile'),
     path('gso/', views.gso_dashboard, name='gso_dashboard'),

@@ -2,6 +2,9 @@
 
 {% block title %}Dashboard - MSRRMS{% endblock %}
 
+{% block page_title %}Dashboard{% endblock %}
+{% block mobile_title %}Dashboard{% endblock %}
+
 {% block content %}
 <h3 class="text-gray-700 text-3xl font-medium">Welcome, {{ user.get_full_name|default:user.username }}!</h3>
 
