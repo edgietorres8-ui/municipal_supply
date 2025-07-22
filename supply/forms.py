@@ -323,3 +323,77 @@ class RequestFilterForm(forms.Form):
                 self.fields['status'].initial = initial_data['status']
             if 'search' in initial_data:
                 self.fields['search'].initial = initial_data['search']
+
+
+class ItemSearchForm(forms.Form):
+    """Form for searching and filtering supply items"""
+    CATEGORY_CHOICES = [
+        ('', 'All Categories'),
+        ('Office Supplies', 'Office Supplies'),
+        ('Computer Supplies', 'Computer Supplies'),
+        ('Cleaning Supplies', 'Cleaning Supplies'),
+        ('Medical Supplies', 'Medical Supplies'),
+        ('Maintenance Supplies', 'Maintenance Supplies'),
+        ('Furniture & Equipment', 'Furniture & Equipment'),
+    ]
+
+    search = forms.CharField(
+        required=False,
+        widget=forms.TextInput(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Search items by name, description...',
+            'hx-get': '/requests/search-items/',
+            'hx-target': '#items-grid',
+            'hx-trigger': 'keyup changed delay:300ms',
+            'hx-include': '[name="category"], [name="in_stock_only"]'
+        })
+    )
+
+    category = forms.ChoiceField(
+        choices=CATEGORY_CHOICES,
+        required=False,
+        widget=forms.Select(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'hx-get': '/requests/search-items/',
+            'hx-target': '#items-grid',
+            'hx-trigger': 'change',
+            'hx-include': '[name="search"], [name="in_stock_only"]'
+        })
+    )
+
+    in_stock_only = forms.BooleanField(
+        required=False,
+        initial=True,
+        widget=forms.CheckboxInput(attrs={
+            'class': 'h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded',
+            'hx-get': '/requests/search-items/',
+            'hx-target': '#items-grid',
+            'hx-trigger': 'change',
+            'hx-include': '[name="search"], [name="category"]'
+        })
+    )
+
+
+class BatchRequestForm(forms.Form):
+    """Form for creating batch supply requests"""
+    purpose = forms.CharField(
+        widget=forms.Textarea(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Describe the purpose for these supply requests...',
+            'rows': 4
+        }),
+        help_text="Describe why you need these supplies (minimum 10 characters)"
+    )
+
+    save_as_draft = forms.BooleanField(
+        required=False,
+        widget=forms.CheckboxInput(attrs={
+            'class': 'h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded'
+        })
+    )
+
+    def clean_purpose(self):
+        purpose = self.cleaned_data.get('purpose')
+        if purpose and len(purpose.strip()) < 10:
+            raise forms.ValidationError("Purpose must be at least 10 characters long.")
+        return purpose

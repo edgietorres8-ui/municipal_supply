@@ -19,6 +19,8 @@ urlpatterns = [
     # Supply Request URLs
     path('requests/', views.request_history, name='request_history'),
     path('requests/create/', views.request_create, name='request_create'),
+    path('requests/create-batch/', views.request_create_batch, name='request_create_batch'),
+    path('requests/search-items/', views.search_items, name='search_items'),
     path('requests/<int:request_id>/', views.request_detail, name='request_detail'),
     path('requests/item-info/', views.item_info, name='item_info'),
     path('requests/status-update/', views.request_status_update, name='request_status_update'),

@@ -55,21 +55,25 @@ class SupplyItem(models.Model):
 
 
 class SupplyRequest(models.Model):
-    """Supply requests submitted by departments"""
+    """Supply requests submitted by departments - can contain multiple items"""
     STATUS_CHOICES = [
+        ('DRAFT', 'Draft'),
         ('PENDING', 'Pending'),
         ('APPROVED', 'Approved'),
         ('REJECTED', 'Rejected'),
         ('RELEASED', 'Released')
     ]
-    
+
     request_id = models.CharField(max_length=20, unique=True, editable=False)
     requester = models.ForeignKey(User, on_delete=models.CASCADE, related_name='supply_requests')
     department = models.CharField(max_length=100)
-    item = models.ForeignKey(SupplyItem, on_delete=models.CASCADE)
-    quantity = models.IntegerField(validators=[MinValueValidator(1)])
     purpose = models.TextField()
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    is_batch_request = models.BooleanField(default=False)
+
+    # Legacy fields for backward compatibility (single item requests)
+    item = models.ForeignKey(SupplyItem, on_delete=models.CASCADE, null=True, blank=True)
+    quantity = models.IntegerField(validators=[MinValueValidator(1)], null=True, blank=True)
     
     # Approval fields
     approved_by = models.ForeignKey(
@@ -155,13 +159,61 @@ class SupplyRequest(models.Model):
             return True
         return False
     
+    @property
+    def total_items(self):
+        """Get total number of items in this request"""
+        if self.is_batch_request:
+            return self.request_items.count()
+        else:
+            return 1 if self.item else 0
+
+    @property
+    def items_summary(self):
+        """Get a summary of all items in this request"""
+        if self.is_batch_request:
+            items = self.request_items.all()
+            if items.count() <= 3:
+                return ", ".join([f"{item.item.name} ({item.quantity})" for item in items])
+            else:
+                first_three = items[:3]
+                summary = ", ".join([f"{item.item.name} ({item.quantity})" for item in first_three])
+                return f"{summary} and {items.count() - 3} more items"
+        else:
+            return f"{self.item.name} ({self.quantity})" if self.item else "No items"
+
     def __str__(self):
-        return f"{self.request_id} - {self.item.name} ({self.quantity})"
-    
+        if self.is_batch_request:
+            return f"{self.request_id} - Batch Request ({self.total_items} items)"
+        else:
+            return f"{self.request_id} - {self.item.name} ({self.quantity})" if self.item else f"{self.request_id} - No items"
+
     class Meta:
         verbose_name = "Supply Request"
         verbose_name_plural = "Supply Requests"
         ordering = ['-created_at']
+
+
+class SupplyRequestItem(models.Model):
+    """Individual items within a supply request"""
+    request = models.ForeignKey(SupplyRequest, on_delete=models.CASCADE, related_name='request_items')
+    item = models.ForeignKey(SupplyItem, on_delete=models.CASCADE)
+    quantity = models.IntegerField(validators=[MinValueValidator(1)])
+
+    # Item-specific approval/release tracking
+    approved_quantity = models.IntegerField(null=True, blank=True, validators=[MinValueValidator(0)])
+    released_quantity = models.IntegerField(null=True, blank=True, validators=[MinValueValidator(0)])
+    remarks = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.request.request_id} - {self.item.name} ({self.quantity})"
+
+    class Meta:
+        verbose_name = "Supply Request Item"
+        verbose_name_plural = "Supply Request Items"
+        unique_together = ['request', 'item']  # Prevent duplicate items in same request
 
 
 class InventoryTransaction(models.Model):

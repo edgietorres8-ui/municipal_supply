@@ -10,7 +10,7 @@ from django.db.models import Q, F
 from django.core.mail import send_mail
 from django.conf import settings
 from django.utils import timezone
-from .forms import UserRegistrationForm, UserProfileForm, SupplyItemForm, StockAdjustmentForm, SupplyRequestForm, RequestFilterForm
+from .forms import UserRegistrationForm, UserProfileForm, SupplyItemForm, StockAdjustmentForm, SupplyRequestForm, RequestFilterForm, ItemSearchForm, BatchRequestForm
 from .models import SupplyItem, InventoryTransaction, SupplyRequest
 from .decorators import role_required
 from .audit import log_audit_event, log_request_action, log_bulk_operation
@@ -57,12 +57,23 @@ def dashboard(request):
         return redirect('supply:gso_dashboard')
     else:
         # Show department dashboard with recent requests
-        recent_requests = SupplyRequest.objects.filter(
-            requester=request.user
-        ).select_related('item').order_by('-created_at')[:5]
-        
+        user_requests = SupplyRequest.objects.filter(requester=request.user)
+        recent_requests = user_requests.select_related('item').order_by('-created_at')[:5]
+
+        # Calculate statistics
+        pending_count = user_requests.filter(status='PENDING').count()
+        approved_count = user_requests.filter(status='APPROVED').count()
+        released_count = user_requests.filter(status='RELEASED').count()
+        rejected_count = user_requests.filter(status='REJECTED').count()
+        total_count = user_requests.count()
+
         context = {
             'recent_requests': recent_requests,
+            'pending_count': pending_count,
+            'approved_count': approved_count,
+            'released_count': released_count,
+            'rejected_count': rejected_count,
+            'total_count': total_count,
         }
         return render(request, 'supply/dashboard.html', context)
 
@@ -1111,12 +1122,28 @@ def request_history(request):
         'status': status_filter,
         'search': search_query
     })
-    
+
+    # Calculate statistics for department users
+    if not (hasattr(request.user, 'userprofile') and request.user.userprofile.role == 'GSO'):
+        user_requests = SupplyRequest.objects.filter(requester=request.user)
+        pending_count = user_requests.filter(status='PENDING').count()
+        approved_count = user_requests.filter(status='APPROVED').count()
+        released_count = user_requests.filter(status='RELEASED').count()
+        rejected_count = user_requests.filter(status='REJECTED').count()
+        total_count = user_requests.count()
+    else:
+        pending_count = approved_count = released_count = rejected_count = total_count = 0
+
     context = {
         'page_obj': page_obj,
         'filter_form': filter_form,
         'status_filter': status_filter,
         'search_query': search_query,
+        'pending_count': pending_count,
+        'approved_count': approved_count,
+        'released_count': released_count,
+        'rejected_count': rejected_count,
+        'total_count': total_count,
     }
     
     # Return partial template for HTMX requests
@@ -1560,3 +1587,178 @@ def custom_logout(request):
     logout(request)
     messages.success(request, 'You have been successfully logged out.')
     return redirect('supply:landing_page')
+
+
+@login_required
+def request_create_batch(request):
+    """Create batch supply requests"""
+    if request.method == 'POST':
+        batch_form = BatchRequestForm(request.POST)
+        selected_items_json = request.POST.get('selected_items', '[]')
+
+        try:
+            import json
+            selected_items = json.loads(selected_items_json)
+        except (json.JSONDecodeError, TypeError):
+            selected_items = []
+
+        if batch_form.is_valid() and selected_items:
+            purpose = batch_form.cleaned_data['purpose']
+            save_as_draft = request.POST.get('save_as_draft') == 'true'
+
+            try:
+                with transaction.atomic():
+                    # Create a single batch request
+                    batch_request = SupplyRequest.objects.create(
+                        requester=request.user,
+                        department=request.user.userprofile.department if hasattr(request.user, 'userprofile') else 'Unknown',
+                        purpose=purpose,
+                        status='DRAFT' if save_as_draft else 'PENDING',
+                        is_batch_request=True
+                    )
+
+                    # Add all selected items to the batch request
+                    from .models import SupplyRequestItem
+                    for item_data in selected_items:
+                        item = get_object_or_404(SupplyItem, id=item_data['id'])
+                        quantity = int(item_data['quantity'])
+
+                        # Validate quantity
+                        if quantity <= 0:
+                            raise ValueError(f"Invalid quantity for {item.name}")
+                        if quantity > item.current_stock:
+                            raise ValueError(f"Requested quantity ({quantity}) exceeds available stock ({item.current_stock}) for {item.name}")
+
+                        # Create the request item
+                        SupplyRequestItem.objects.create(
+                            request=batch_request,
+                            item=item,
+                            quantity=quantity
+                        )
+
+                if save_as_draft:
+                    messages.success(request, f'Successfully saved batch request with {len(selected_items)} items as draft.')
+                else:
+                    messages.success(request, f'Successfully submitted batch request with {len(selected_items)} items.')
+
+                return redirect('supply:request_history')
+
+            except ValueError as e:
+                messages.error(request, str(e))
+            except Exception as e:
+                messages.error(request, 'An error occurred while processing your request. Please try again.')
+
+        elif not selected_items:
+            messages.error(request, 'Please select at least one item before submitting.')
+    else:
+        batch_form = BatchRequestForm()
+
+    # Get search form and items
+    search_form = ItemSearchForm(request.GET)
+    items_queryset = SupplyItem.objects.all()
+
+    # Apply filters
+    if search_form.is_valid():
+        search_query = search_form.cleaned_data.get('search')
+        category = search_form.cleaned_data.get('category')
+        in_stock_only = search_form.cleaned_data.get('in_stock_only')
+
+        if search_query:
+            items_queryset = items_queryset.filter(
+                Q(name__icontains=search_query) |
+                Q(description__icontains=search_query)
+            )
+
+        if category:
+            # Since we don't have a category field in the model, we'll simulate it
+            # by filtering based on item names that contain category keywords
+            category_keywords = {
+                'Office Supplies': ['paper', 'pen', 'pencil', 'stapler', 'folder', 'clip', 'tape', 'glue'],
+                'Computer Supplies': ['ink', 'toner', 'cd', 'dvd', 'usb', 'mouse', 'keyboard'],
+                'Cleaning Supplies': ['toilet', 'soap', 'detergent', 'wax', 'disinfectant', 'bleach', 'trash', 'broom', 'mop'],
+                'Medical Supplies': ['first aid', 'bandage', 'gauze', 'tape', 'antiseptic', 'thermometer', 'gloves', 'mask', 'sanitizer'],
+                'Maintenance Supplies': ['bulb', 'cord', 'tape', 'screwdriver', 'hammer', 'pliers', 'nail', 'screw', 'oil', 'brush'],
+                'Furniture & Equipment': ['chair', 'table', 'cabinet', 'shelf', 'board', 'fan', 'dispenser', 'microwave', 'refrigerator']
+            }
+
+            if category in category_keywords:
+                keywords = category_keywords[category]
+                q_objects = Q()
+                for keyword in keywords:
+                    q_objects |= Q(name__icontains=keyword)
+                items_queryset = items_queryset.filter(q_objects)
+
+        if in_stock_only:
+            items_queryset = items_queryset.filter(current_stock__gt=0)
+
+    items = items_queryset.order_by('name')
+
+    # Get recently requested items for this user
+    recent_requests = SupplyRequest.objects.filter(
+        requester=request.user
+    ).order_by('-created_at')[:10]
+    recent_items = [req.item.id for req in recent_requests]
+
+    context = {
+        'batch_form': batch_form,
+        'search_form': search_form,
+        'items': items,
+        'recent_items': recent_items,
+    }
+
+    return render(request, 'supply/requests/create_batch.html', context)
+
+
+@login_required
+def search_items(request):
+    """HTMX endpoint for searching items"""
+    search_form = ItemSearchForm(request.GET)
+    items_queryset = SupplyItem.objects.all()
+
+    # Apply filters
+    if search_form.is_valid():
+        search_query = search_form.cleaned_data.get('search')
+        category = search_form.cleaned_data.get('category')
+        in_stock_only = search_form.cleaned_data.get('in_stock_only')
+
+        if search_query:
+            items_queryset = items_queryset.filter(
+                Q(name__icontains=search_query) |
+                Q(description__icontains=search_query)
+            )
+
+        if category:
+            # Category filtering based on keywords
+            category_keywords = {
+                'Office Supplies': ['paper', 'pen', 'pencil', 'stapler', 'folder', 'clip', 'tape', 'glue'],
+                'Computer Supplies': ['ink', 'toner', 'cd', 'dvd', 'usb', 'mouse', 'keyboard'],
+                'Cleaning Supplies': ['toilet', 'soap', 'detergent', 'wax', 'disinfectant', 'bleach', 'trash', 'broom', 'mop'],
+                'Medical Supplies': ['first aid', 'bandage', 'gauze', 'tape', 'antiseptic', 'thermometer', 'gloves', 'mask', 'sanitizer'],
+                'Maintenance Supplies': ['bulb', 'cord', 'tape', 'screwdriver', 'hammer', 'pliers', 'nail', 'screw', 'oil', 'brush'],
+                'Furniture & Equipment': ['chair', 'table', 'cabinet', 'shelf', 'board', 'fan', 'dispenser', 'microwave', 'refrigerator']
+            }
+
+            if category in category_keywords:
+                keywords = category_keywords[category]
+                q_objects = Q()
+                for keyword in keywords:
+                    q_objects |= Q(name__icontains=keyword)
+                items_queryset = items_queryset.filter(q_objects)
+
+        if in_stock_only:
+            items_queryset = items_queryset.filter(current_stock__gt=0)
+
+    items = items_queryset.order_by('name')
+
+    # Get recently requested items for this user
+    recent_requests = SupplyRequest.objects.filter(
+        requester=request.user
+    ).order_by('-created_at')[:10]
+    recent_items = [req.item.id for req in recent_requests]
+
+    context = {
+        'items': items,
+        'recent_items': recent_items,
+    }
+
+    return render(request, 'supply/requests/items_grid.html', context)
