@@ -361,6 +361,12 @@ def requests_report(request):
     if department:
         requests = requests.filter(department__icontains=department)
 
+    # Get summary counts before status filter and pagination
+    total_requests_count = requests.count()
+    pending_count = requests.filter(status='Pending').count()
+    approved_count = requests.filter(status='Approved').count()
+    released_count = requests.filter(status='Released').count()
+
     if status:
         requests = requests.filter(status=status)
 
@@ -386,7 +392,10 @@ def requests_report(request):
         'status': status,
         'departments': departments,
         'status_choices': SupplyRequest.STATUS_CHOICES,
-        'total_requests': requests.count(),
+        'total_requests': total_requests_count,
+        'pending_count': pending_count,
+        'approved_count': approved_count,
+        'released_count': released_count,
     }
 
     return render(request, 'supply/reports/requests.html', context)
