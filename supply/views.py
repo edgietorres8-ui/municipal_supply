@@ -284,7 +284,7 @@ def release_management(request):
     # Base queryset - only approved requests
     requests = SupplyRequest.objects.filter(status='APPROVED').select_related(
         'item', 'requester', 'requester__userprofile', 'approved_by'
-    )
+    ).prefetch_related('request_items__item')
 
     # Apply filters
     if department_filter:
@@ -1295,10 +1295,22 @@ def gso_request_detail(request, request_id):
     inventory_available = False
     item_missing = False
 
-    if supply_request.item and supply_request.quantity:
-        inventory_available = supply_request.item.can_fulfill_quantity(supply_request.quantity)
-    elif not supply_request.item:
-        item_missing = True
+    if supply_request.is_batch_request:
+        # For batch requests, check if there are any items
+        if supply_request.request_items.exists():
+            # Check if all items have sufficient stock
+            inventory_available = all(
+                item.item.can_fulfill_quantity(item.quantity)
+                for item in supply_request.request_items.all()
+            )
+        else:
+            item_missing = True  # Batch request with no items
+    else:
+        # For single item requests, use legacy logic
+        if supply_request.item and supply_request.quantity:
+            inventory_available = supply_request.item.can_fulfill_quantity(supply_request.quantity)
+        elif not supply_request.item:
+            item_missing = True
 
     context = {
         'request': supply_request,
@@ -1371,8 +1383,7 @@ def batch_operations(request):
             failed_count = 0
 
             for req in requests_to_process:
-                if (req.status == 'APPROVED' and req.item and req.quantity and
-                    req.item.can_fulfill_quantity(req.quantity)):
+                if req.can_be_released():
                     if req.release(request.user, release_notes):
                         # Send notification to department user
                         _send_release_notification(req)
@@ -1493,6 +1504,49 @@ def reject_request(request, request_id):
     return redirect('supply:gso_request_detail', request_id=request_id)
 
 
+def _render_release_list_htmx(request):
+    """Helper function to render the release list for HTMX responses"""
+    # Get filter parameters
+    department_filter = request.GET.get('department', '')
+    search_query = request.GET.get('search', '')
+    sort_by = request.GET.get('sort', '-approved_at')
+
+    # Base queryset - only approved requests
+    requests = SupplyRequest.objects.filter(status='APPROVED').select_related(
+        'item', 'requester', 'requester__userprofile', 'approved_by'
+    ).prefetch_related('request_items__item')
+
+    # Apply filters
+    if department_filter:
+        requests = requests.filter(department__icontains=department_filter)
+
+    if search_query:
+        requests = requests.filter(
+            Q(request_id__icontains=search_query) |
+            Q(requester__first_name__icontains=search_query) |
+            Q(requester__last_name__icontains=search_query) |
+            Q(department__icontains=search_query) |
+            Q(item__name__icontains=search_query) |
+            Q(request_items__item__name__icontains=search_query)
+        ).distinct()
+
+    # Apply sorting
+    if sort_by in ['-approved_at', 'approved_at', '-created_at', 'created_at', 'department', '-department']:
+        requests = requests.order_by(sort_by)
+
+    # Paginate
+    paginator = Paginator(requests, 10)
+    page_number = request.GET.get('page')
+    page_obj = paginator.get_page(page_number)
+
+    return render(request, 'supply/gso/release_list.html', {
+        'page_obj': page_obj,
+        'department_filter': department_filter,
+        'search_query': search_query,
+        'sort_by': sort_by,
+    })
+
+
 @login_required
 @role_required('GSO')
 def release_request(request, request_id):
@@ -1503,20 +1557,8 @@ def release_request(request, request_id):
         if supply_request.status == 'APPROVED':
             remarks = request.POST.get('release_remarks', '')
 
-            # Check if item exists and can fulfill quantity
-            if not supply_request.item:
-                messages.error(request, 'Cannot release request: Item no longer exists.')
-                if request.headers.get('HX-Request'):
-                    return render(request, 'supply/gso/release_error.html', {
-                        'error_message': 'Cannot release request: Item no longer exists.'
-                    })
-            elif not supply_request.quantity:
-                messages.error(request, 'Cannot release request: Invalid quantity.')
-                if request.headers.get('HX-Request'):
-                    return render(request, 'supply/gso/release_error.html', {
-                        'error_message': 'Cannot release request: Invalid quantity.'
-                    })
-            elif supply_request.item.can_fulfill_quantity(supply_request.quantity):
+            # Use the new can_be_released method that handles both single and batch requests
+            if supply_request.can_be_released():
                 if supply_request.release(request.user, remarks):
                     messages.success(request, f'Supplies for request {supply_request.request_id} released successfully.')
 
@@ -1534,38 +1576,63 @@ def release_request(request, request_id):
 
                     # Return HTMX response with updated page
                     if request.headers.get('HX-Request'):
-                        inventory_available = (supply_request.item and supply_request.quantity and
-                                             supply_request.item.can_fulfill_quantity(supply_request.quantity))
-                        return render(request, 'supply/gso/request_detail.html', {
-                            'request': supply_request,
-                            'can_approve': False,
-                            'can_release': False,
-                            'inventory_available': inventory_available,
-                            'item_missing': not supply_request.item,
-                        })
+                        # Check if the request came from the release management page
+                        referer = request.META.get('HTTP_REFERER', '')
+                        if 'releases' in referer:
+                            # Return updated release list for release management page
+                            return _render_release_list_htmx(request)
+                        else:
+                            # Return updated request detail for individual request pages
+                            return render(request, 'supply/gso/request_detail.html', {
+                                'request': supply_request,
+                                'can_approve': False,
+                                'can_release': False,
+                                'inventory_available': supply_request.can_be_released(),
+                                'item_missing': supply_request.is_batch_request and not supply_request.request_items.exists(),
+                            })
                 else:
                     messages.error(request, 'Failed to release supplies.')
                     # Return error response for HTMX
                     if request.headers.get('HX-Request'):
-                        return render(request, 'supply/gso/release_error.html', {
-                            'error_message': 'Failed to release supplies. Please try again.'
-                        })
+                        # Check if the request came from the release management page
+                        referer = request.META.get('HTTP_REFERER', '')
+                        if 'releases' in referer:
+                            # Return updated release list with error message
+                            return _render_release_list_htmx(request)
+                        else:
+                            return render(request, 'supply/gso/release_error.html', {
+                                'error_message': 'Failed to release supplies. Please try again.'
+                            })
             else:
-                error_msg = f'Cannot release supplies: insufficient stock available. Current stock: {supply_request.item.current_stock}, Requested: {supply_request.quantity}'
+                # Get detailed error message using the new method
+                stock_status = supply_request.get_stock_status()
+                error_msg = f'Cannot release supplies: {stock_status["message"]}'
                 messages.error(request, error_msg)
                 # Return error response for HTMX
                 if request.headers.get('HX-Request'):
-                    return render(request, 'supply/gso/release_error.html', {
-                        'error_message': error_msg
-                    })
+                    # Check if the request came from the release management page
+                    referer = request.META.get('HTTP_REFERER', '')
+                    if 'releases' in referer:
+                        # Return updated release list with error message
+                        return _render_release_list_htmx(request)
+                    else:
+                        return render(request, 'supply/gso/release_error.html', {
+                            'error_message': error_msg
+                        })
         else:
             error_msg = 'Request must be approved before supplies can be released.'
             messages.error(request, error_msg)
             # Return error response for HTMX
             if request.headers.get('HX-Request'):
-                return render(request, 'supply/gso/release_error.html', {
-                    'error_message': error_msg
-                })
+                # Check if the request came from the release management page
+                referer = request.META.get('HTTP_REFERER', '')
+                if 'releases' in referer:
+                    # Return updated release list with error message
+                    return _render_release_list_htmx(request)
+                else:
+                    return render(request, 'supply/gso/release_error.html', {
+                        'error_message': error_msg
+                    })
 
     # Return to request detail page
     return redirect('supply:gso_request_detail', request_id=request_id)
@@ -1728,6 +1795,7 @@ def request_create_batch(request):
 
                     # Add all selected items to the batch request
                     from .models import SupplyRequestItem
+                    items_created = 0
                     for item_data in selected_items:
                         item = get_object_or_404(SupplyItem, id=item_data['id'])
                         quantity = int(item_data['quantity'])
@@ -1744,6 +1812,11 @@ def request_create_batch(request):
                             item=item,
                             quantity=quantity
                         )
+                        items_created += 1
+
+                    # Ensure at least one item was created
+                    if items_created == 0:
+                        raise ValueError("No valid items were added to the batch request")
 
                 if save_as_draft:
                     messages.success(request, f'Successfully saved batch request with {len(selected_items)} items as draft.')
@@ -2169,6 +2242,9 @@ def batch_request_detail(request, request_id):
 
             if action == 'approve_all':
                 supply_request.status = 'APPROVED'
+                supply_request.approved_by = request.user
+                supply_request.approved_at = timezone.now()
+                supply_request.approval_remarks = remarks
                 supply_request.save()
 
                 # Update all items in the batch
@@ -2181,6 +2257,9 @@ def batch_request_detail(request, request_id):
 
             elif action == 'reject_all':
                 supply_request.status = 'REJECTED'
+                supply_request.approved_by = request.user
+                supply_request.approved_at = timezone.now()
+                supply_request.approval_remarks = remarks
                 supply_request.save()
 
                 # Update all items in the batch
@@ -2215,10 +2294,19 @@ def batch_request_detail(request, request_id):
                 # Update overall request status
                 if all_approved and any_approved:
                     supply_request.status = 'APPROVED'
+                    supply_request.approved_by = request.user
+                    supply_request.approved_at = timezone.now()
+                    supply_request.approval_remarks = remarks
                 elif any_approved:
                     supply_request.status = 'APPROVED'  # Partial approval
+                    supply_request.approved_by = request.user
+                    supply_request.approved_at = timezone.now()
+                    supply_request.approval_remarks = remarks
                 else:
                     supply_request.status = 'REJECTED'
+                    supply_request.approved_by = request.user
+                    supply_request.approved_at = timezone.now()
+                    supply_request.approval_remarks = remarks
 
                 supply_request.save()
                 messages.success(request, 'Individual item approvals processed.')
@@ -2226,10 +2314,10 @@ def batch_request_detail(request, request_id):
             # Log audit event
             log_request_action(
                 user=request.user,
-                request_obj=supply_request,
-                action=supply_request.status,
-                remarks=remarks,
-                request_obj_http=request
+                action_type=supply_request.status,
+                supply_request=supply_request,
+                request=request,
+                additional_data={'approval_remarks': remarks}
             )
 
             return redirect('supply:gso_dashboard')
@@ -2246,18 +2334,37 @@ def batch_request_detail(request, request_id):
                 # Log the action
                 log_request_action(
                     user=request.user,
-                    request_obj=supply_request,
-                    action=action,
-                    remarks=remarks,
-                    request_obj_http=request
+                    action_type=action,
+                    supply_request=supply_request,
+                    request=request,
+                    additional_data={'approval_remarks': remarks}
                 )
 
                 messages.success(request, f'Request {action.lower()} successfully.')
                 return redirect('supply:gso_dashboard')
 
+    # Calculate approval context for batch requests
+    inventory_available = False
+    item_missing = False
+
+    if supply_request.is_batch_request:
+        # For batch requests, check if there are any items
+        if supply_request.request_items.exists():
+            # Check if all items have sufficient stock
+            inventory_available = all(
+                item.item.can_fulfill_quantity(item.quantity)
+                for item in supply_request.request_items.all()
+            )
+        else:
+            item_missing = True  # Batch request with no items
+
     context = {
         'request': supply_request,
         'is_batch': supply_request.is_batch_request,
+        'can_approve': supply_request.status == 'PENDING' and not item_missing,
+        'can_release': supply_request.status == 'APPROVED' and not item_missing,
+        'inventory_available': inventory_available,
+        'item_missing': item_missing,
     }
 
     return render(request, 'supply/gso/request_detail.html', context)

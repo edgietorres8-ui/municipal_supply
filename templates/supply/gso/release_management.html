@@ -24,7 +24,7 @@
                         <div class="text-3xl font-bold text-green-200">
                             {% with available_count=0 %}
                                 {% for request in page_obj %}
-                                    {% if request.item.current_stock >= request.quantity %}
+                                    {% if request.can_be_released %}
                                         {% with available_count=available_count|add:1 %}{% endwith %}
                                     {% endif %}
                                 {% endfor %}
@@ -37,7 +37,7 @@
                         <div class="text-3xl font-bold text-yellow-200">
                             {% with pending_count=0 %}
                                 {% for request in page_obj %}
-                                    {% if request.item.current_stock < request.quantity %}
+                                    {% if not request.can_be_released %}
                                         {% with pending_count=pending_count|add:1 %}{% endwith %}
                                     {% endif %}
                                 {% endfor %}
@@ -60,7 +60,7 @@
                 <div class="text-2xl font-bold text-green-600">
                     {% with available_count=0 %}
                         {% for request in page_obj %}
-                            {% if request.item.current_stock >= request.quantity %}
+                            {% if request.can_be_released %}
                                 {% with available_count=available_count|add:1 %}{% endwith %}
                             {% endif %}
                         {% endfor %}

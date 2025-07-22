@@ -171,20 +171,77 @@ class SupplyRequest(models.Model):
             return True
         return False
     
+    def can_be_released(self):
+        """Check if this request can be released (has sufficient stock)"""
+        if self.status != 'APPROVED':
+            return False
+
+        if self.is_batch_request:
+            # For batch requests, check all items
+            if not self.request_items.exists():
+                return False
+            return all(
+                item.item.can_fulfill_quantity(item.approved_quantity or item.quantity)
+                for item in self.request_items.all()
+            )
+        else:
+            # For single item requests
+            return (self.item and self.quantity and
+                   self.item.can_fulfill_quantity(self.quantity))
+
+    def get_stock_status(self):
+        """Get stock status information for display"""
+        if self.is_batch_request:
+            if not self.request_items.exists():
+                return {'available': False, 'message': 'No items in batch'}
+
+            total_items = self.request_items.count()
+            available_items = sum(1 for item in self.request_items.all()
+                                if item.item.can_fulfill_quantity(item.approved_quantity or item.quantity))
+
+            if available_items == total_items:
+                return {'available': True, 'message': f'All {total_items} items available'}
+            elif available_items == 0:
+                return {'available': False, 'message': f'No items available (0/{total_items})'}
+            else:
+                return {'available': False, 'message': f'Partial stock ({available_items}/{total_items} items)'}
+        else:
+            if not self.item or not self.quantity:
+                return {'available': False, 'message': 'Invalid request'}
+
+            if self.item.can_fulfill_quantity(self.quantity):
+                return {'available': True, 'message': f'{self.item.current_stock} {self.item.unit} available'}
+            else:
+                return {'available': False, 'message': f'Only {self.item.current_stock} {self.item.unit} available'}
+
     def release(self, released_by, remarks=""):
         """Release the approved request and update inventory"""
-        if (self.status == 'APPROVED' and self.item and self.quantity and
-            self.item.can_fulfill_quantity(self.quantity)):
+        if not self.can_be_released():
+            return False
+
+        if self.is_batch_request:
+            # Release batch request
+            for request_item in self.request_items.all():
+                quantity_to_release = request_item.approved_quantity or request_item.quantity
+
+                # Update inventory
+                request_item.item.current_stock -= quantity_to_release
+                request_item.item.save()
+
+                # Create inventory transaction
+                InventoryTransaction.objects.create(
+                    item=request_item.item,
+                    transaction_type='OUT',
+                    quantity=quantity_to_release,
+                    reference_request=self,
+                    performed_by=released_by,
+                    remarks=f"Released for batch request {self.request_id} - {request_item.item.name}"
+                )
+        else:
+            # Release single item request
             # Update inventory
             self.item.current_stock -= self.quantity
             self.item.save()
-
-            # Update request status
-            self.status = 'RELEASED'
-            self.released_by = released_by
-            self.released_at = timezone.now()
-            self.release_remarks = remarks
-            self.save()
 
             # Create inventory transaction
             InventoryTransaction.objects.create(
@@ -195,8 +252,15 @@ class SupplyRequest(models.Model):
                 performed_by=released_by,
                 remarks=f"Released for request {self.request_id}"
             )
-            return True
-        return False
+
+        # Update request status
+        self.status = 'RELEASED'
+        self.released_by = released_by
+        self.released_at = timezone.now()
+        self.release_remarks = remarks
+        self.save()
+
+        return True
     
     @property
     def total_items(self):

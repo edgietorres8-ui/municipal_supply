@@ -83,10 +83,17 @@
                                    class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded">
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                            <a href="{% url 'supply:gso_request_detail' request.id %}" 
-                               class="text-blue-600 hover:text-blue-900 font-semibold">
-                                {{ request.request_id }}
-                            </a>
+                            {% if request.is_batch_request %}
+                                <a href="{% url 'supply:batch_request_detail' request.id %}"
+                                   class="text-blue-600 hover:text-blue-900 font-semibold">
+                                    {{ request.request_id }}
+                                </a>
+                            {% else %}
+                                <a href="{% url 'supply:gso_request_detail' request.id %}"
+                                   class="text-blue-600 hover:text-blue-900 font-semibold">
+                                    {{ request.request_id }}
+                                </a>
+                            {% endif %}
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                             <div class="flex items-center">
@@ -187,10 +194,17 @@
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                             <div class="flex space-x-2">
-                                <a href="{% url 'supply:gso_request_detail' request.id %}" 
-                                   class="text-blue-600 hover:text-blue-900 text-xs bg-blue-100 hover:bg-blue-200 px-2 py-1 rounded">
-                                    View
-                                </a>
+                                {% if request.is_batch_request %}
+                                    <a href="{% url 'supply:batch_request_detail' request.id %}"
+                                       class="text-blue-600 hover:text-blue-900 text-xs bg-blue-100 hover:bg-blue-200 px-2 py-1 rounded">
+                                        View
+                                    </a>
+                                {% else %}
+                                    <a href="{% url 'supply:gso_request_detail' request.id %}"
+                                       class="text-blue-600 hover:text-blue-900 text-xs bg-blue-100 hover:bg-blue-200 px-2 py-1 rounded">
+                                        View
+                                    </a>
+                                {% endif %}
                                 {% if request.status == 'PENDING' %}
                                     {% if request.item.current_stock >= request.quantity %}
                                         <form hx-post="{% url 'supply:approve_request' request.id %}"

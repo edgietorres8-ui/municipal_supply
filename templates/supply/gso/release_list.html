@@ -44,17 +44,23 @@
                                class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded">
                         <div>
                             <h3 class="text-lg font-semibold text-gray-900">
-                                <a href="{% url 'supply:gso_request_detail' request.id %}"
+                                <a href="{% if request.is_batch_request %}{% url 'supply:batch_request_detail' request.id %}{% else %}{% url 'supply:gso_request_detail' request.id %}{% endif %}"
                                    class="text-blue-600 hover:text-blue-800 transition-colors">
                                     {{ request.request_id }}
                                 </a>
                             </h3>
-                            <p class="text-sm text-gray-600">{{ request.item.name }}</p>
+                            <p class="text-sm text-gray-600">
+                                {% if request.is_batch_request %}
+                                    Batch Request ({{ request.request_items.count }} items)
+                                {% else %}
+                                    {{ request.item.name }}
+                                {% endif %}
+                            </p>
                         </div>
                     </div>
 
                     <!-- Status Badge -->
-                    {% if request.item.current_stock >= request.quantity %}
+                    {% if request.can_be_released %}
                         <span class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-green-100 text-green-800">
                             <svg class="w-4 h-4 mr-1" fill="currentColor" viewBox="0 0 20 20">
                                 <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"></path>
@@ -91,18 +97,33 @@
 
                     <!-- Quantity & Stock -->
                     <div class="space-y-3">
-                        <div>
-                            <dt class="text-sm font-medium text-gray-500">Requested Quantity</dt>
-                            <dd class="mt-1 text-lg font-semibold text-gray-900">
-                                {{ request.quantity }} {{ request.item.unit }}
-                            </dd>
-                        </div>
-                        <div>
-                            <dt class="text-sm font-medium text-gray-500">Available Stock</dt>
-                            <dd class="mt-1 text-lg font-semibold {% if request.item.current_stock >= request.quantity %}text-green-600{% else %}text-red-600{% endif %}">
-                                {{ request.item.current_stock }} {{ request.item.unit }}
-                            </dd>
-                        </div>
+                        {% if request.is_batch_request %}
+                            <div>
+                                <dt class="text-sm font-medium text-gray-500">Items</dt>
+                                <dd class="mt-1 text-lg font-semibold text-gray-900">
+                                    {{ request.request_items.count }} items
+                                </dd>
+                            </div>
+                            <div>
+                                <dt class="text-sm font-medium text-gray-500">Stock Status</dt>
+                                <dd class="mt-1 text-sm font-semibold {% if request.can_be_released %}text-green-600{% else %}text-red-600{% endif %}">
+                                    {{ request.get_stock_status.message }}
+                                </dd>
+                            </div>
+                        {% else %}
+                            <div>
+                                <dt class="text-sm font-medium text-gray-500">Requested Quantity</dt>
+                                <dd class="mt-1 text-lg font-semibold text-gray-900">
+                                    {{ request.quantity }} {{ request.item.unit }}
+                                </dd>
+                            </div>
+                            <div>
+                                <dt class="text-sm font-medium text-gray-500">Available Stock</dt>
+                                <dd class="mt-1 text-lg font-semibold {% if request.can_be_released %}text-green-600{% else %}text-red-600{% endif %}">
+                                    {{ request.item.current_stock }} {{ request.item.unit }}
+                                </dd>
+                            </div>
+                        {% endif %}
                     </div>
 
                     <!-- Approval Info -->
@@ -120,17 +141,17 @@
                 </div>
 
                 <!-- Progress Bar for Stock Availability -->
-                {% if request.item.current_stock > 0 %}
+                {% if not request.is_batch_request and request.item.current_stock > 0 %}
                 <div class="mt-4">
                     <div class="flex items-center justify-between text-sm">
                         <span class="text-gray-500">Stock Availability</span>
-                        <span class="font-medium {% if request.item.current_stock >= request.quantity %}text-green-600{% else %}text-red-600{% endif %}">
+                        <span class="font-medium {% if request.can_be_released %}text-green-600{% else %}text-red-600{% endif %}">
                             {% widthratio request.quantity request.item.current_stock 100 %}% of available stock
                         </span>
                     </div>
                     <div class="mt-2 bg-gray-200 rounded-full h-2">
-                        <div class="{% if request.item.current_stock >= request.quantity %}bg-green-500{% else %}bg-red-500{% endif %} h-2 rounded-full"
-                             style="width: {% if request.item.current_stock >= request.quantity %}100{% else %}{% widthratio request.item.current_stock request.quantity 100 %}{% endif %}%"></div>
+                        <div class="{% if request.can_be_released %}bg-green-500{% else %}bg-red-500{% endif %} h-2 rounded-full"
+                             style="width: {% if request.can_be_released %}100{% else %}{% widthratio request.item.current_stock request.quantity 100 %}{% endif %}%"></div>
                     </div>
                 </div>
                 {% endif %}
@@ -140,7 +161,7 @@
             <div class="px-6 py-4 bg-gray-50 border-t border-gray-100 rounded-b-xl">
                 <div class="flex items-center justify-between">
                     <div class="flex space-x-3">
-                        <a href="{% url 'supply:gso_request_detail' request.id %}"
+                        <a href="{% if request.is_batch_request %}{% url 'supply:batch_request_detail' request.id %}{% else %}{% url 'supply:gso_request_detail' request.id %}{% endif %}"
                            class="inline-flex items-center px-3 py-2 border border-gray-300 shadow-sm text-sm leading-4 font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors">
                             <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
@@ -151,7 +172,7 @@
                     </div>
 
                     <div>
-                        {% if request.item.current_stock >= request.quantity %}
+                        {% if request.can_be_released %}
                             <form hx-post="{% url 'supply:release_request' request.id %}"
                                   hx-target="#release-list"
                                   hx-swap="outerHTML"

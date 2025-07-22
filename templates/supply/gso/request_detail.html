@@ -204,7 +204,11 @@
                 <!-- Item Details -->
                 <div class="bg-white shadow rounded-lg mt-6">
                     <div class="px-4 py-5 sm:p-6">
-                        <h3 class="text-lg font-medium text-gray-900 mb-4">Item Details</h3>
+                        {% if request.is_batch_request %}
+                            <h3 class="text-lg font-medium text-gray-900 mb-4">Requested Items ({{ request.request_items.count }})</h3>
+                        {% else %}
+                            <h3 class="text-lg font-medium text-gray-900 mb-4">Item Details</h3>
+                        {% endif %}
 
                         {% if item_missing %}
                         <!-- Missing Item Warning -->
@@ -242,7 +246,60 @@
                         </dl>
 
                         {% else %}
-                        <!-- Normal Item Display -->
+                        {% if request.is_batch_request %}
+                        <!-- Batch Request Items Display -->
+                        <div class="space-y-4">
+                            {% for request_item in request.request_items.all %}
+                            <div class="border border-gray-200 rounded-lg p-4">
+                                <div class="flex items-start space-x-4">
+                                    <div class="flex-shrink-0">
+                                        <div class="h-12 w-12 rounded-lg bg-gray-100 flex items-center justify-center">
+                                            <svg class="h-6 w-6 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                                            </svg>
+                                        </div>
+                                    </div>
+                                    <div class="flex-1">
+                                        <h4 class="text-lg font-medium text-gray-900">{{ request_item.item.name }}</h4>
+                                        <p class="text-sm text-gray-500 mt-1">{{ request_item.item.description|default:"No description available" }}</p>
+
+                                        <dl class="mt-3 grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-3">
+                                            <div>
+                                                <dt class="text-sm font-medium text-gray-500">Requested</dt>
+                                                <dd class="mt-1 text-sm font-semibold text-gray-900">
+                                                    {{ request_item.quantity }} {{ request_item.item.unit }}
+                                                </dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-sm font-medium text-gray-500">Available</dt>
+                                                <dd class="mt-1 text-sm font-semibold">
+                                                    <span class="{% if request_item.item.current_stock >= request_item.quantity %}text-green-600{% else %}text-red-600{% endif %}">
+                                                        {{ request_item.item.current_stock }} {{ request_item.item.unit }}
+                                                    </span>
+                                                </dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-sm font-medium text-gray-500">Status</dt>
+                                                <dd class="mt-1">
+                                                    {% if request_item.item.current_stock >= request_item.quantity %}
+                                                        <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                                                            Available
+                                                        </span>
+                                                    {% else %}
+                                                        <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                                                            Insufficient Stock
+                                                        </span>
+                                                    {% endif %}
+                                                </dd>
+                                            </div>
+                                        </dl>
+                                    </div>
+                                </div>
+                            </div>
+                            {% endfor %}
+                        </div>
+                        {% else %}
+                        <!-- Single Item Display -->
                         <div class="flex items-start space-x-4">
                             <div class="flex-shrink-0">
                                 <div class="h-16 w-16 rounded-lg bg-gray-100 flex items-center justify-center">
@@ -254,6 +311,7 @@
                             <div class="flex-1">
                                 <h4 class="text-lg font-medium text-gray-900">{{ request.item.name }}</h4>
                                 <p class="text-sm text-gray-500 mt-1">{{ request.item.description|default:"No description available" }}</p>
+                        {% endif %}
 
                                 <dl class="mt-4 grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-3">
                                     <div>
@@ -315,11 +373,71 @@
             <!-- Actions and History -->
             <div class="lg:col-span-1">
                 <!-- Actions -->
-                {% if can_approve or can_release %}
+                {% if request.is_batch_request and can_approve %}
+                    <!-- Batch Request Approval Actions -->
+                    <div class="bg-white shadow rounded-lg">
+                        <div class="px-4 py-5 sm:p-6">
+                            <h3 class="text-lg font-medium text-gray-900 mb-4">Batch Request Actions</h3>
+
+                            <div class="space-y-4">
+                                <!-- Approve All Button -->
+                                <form method="post" class="space-y-3">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="approve_all">
+
+                                    <div>
+                                        <label for="remarks" class="block text-sm font-medium text-gray-700 mb-2">
+                                            Approval Remarks (Optional)
+                                        </label>
+                                        <textarea name="remarks" id="remarks" rows="3"
+                                                  class="block w-full border-gray-300 rounded-md shadow-sm focus:ring-green-500 focus:border-green-500 sm:text-sm"
+                                                  placeholder="Enter any remarks for this approval..."></textarea>
+                                    </div>
+
+                                    <div class="flex space-x-3">
+                                        <button type="submit"
+                                                class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500">
+                                            <svg class="-ml-1 mr-2 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                                            </svg>
+                                            Approve All Items
+                                        </button>
+                                    </div>
+                                </form>
+
+                                <!-- Reject All Button -->
+                                <form method="post" class="border-t pt-4">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="reject_all">
+
+                                    <div>
+                                        <label for="reject_remarks" class="block text-sm font-medium text-gray-700 mb-2">
+                                            Rejection Reason
+                                        </label>
+                                        <textarea name="remarks" id="reject_remarks" rows="3"
+                                                  class="block w-full border-gray-300 rounded-md shadow-sm focus:ring-red-500 focus:border-red-500 sm:text-sm"
+                                                  placeholder="Enter reason for rejection..." required></textarea>
+                                    </div>
+
+                                    <div class="mt-3">
+                                        <button type="submit"
+                                                class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+                                                onclick="return confirm('Are you sure you want to reject this entire batch request?')">
+                                            <svg class="-ml-1 mr-2 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                                            </svg>
+                                            Reject All Items
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                {% elif can_approve or can_release %}
                 <div class="bg-white shadow rounded-lg">
                     <div class="px-4 py-5 sm:p-6">
                         <h3 class="text-lg font-medium text-gray-900 mb-4">Actions</h3>
-                        
+
                         <div class="space-y-3">
                             {% if item_missing %}
                                 <!-- Item Missing - Show rejection option only -->
