@@ -190,29 +190,140 @@ class SupplyRequest(models.Model):
                    self.item.can_fulfill_quantity(self.quantity))
 
     def get_stock_status(self):
-        """Get stock status information for display"""
+        """Get detailed stock status information for display"""
         if self.is_batch_request:
             if not self.request_items.exists():
-                return {'available': False, 'message': 'No items in batch'}
+                return {
+                    'available': False,
+                    'message': 'No items in batch',
+                    'details': {'total_items': 0, 'available_items': 0, 'item_details': []}
+                }
 
             total_items = self.request_items.count()
-            available_items = sum(1 for item in self.request_items.all()
-                                if item.item.can_fulfill_quantity(item.approved_quantity or item.quantity))
+            available_items = 0
+            item_details = []
+
+            for request_item in self.request_items.all():
+                quantity_needed = request_item.approved_quantity or request_item.quantity
+                can_fulfill = request_item.item.can_fulfill_quantity(quantity_needed)
+                if can_fulfill:
+                    available_items += 1
+
+                item_details.append({
+                    'item_name': request_item.item.name,
+                    'requested': quantity_needed,
+                    'available': request_item.item.current_stock,
+                    'can_fulfill': can_fulfill,
+                    'shortage': max(0, quantity_needed - request_item.item.current_stock),
+                    'unit': request_item.item.unit
+                })
 
             if available_items == total_items:
-                return {'available': True, 'message': f'All {total_items} items available'}
+                return {
+                    'available': True,
+                    'message': f'All {total_items} items available',
+                    'details': {
+                        'total_items': total_items,
+                        'available_items': available_items,
+                        'item_details': item_details
+                    }
+                }
             elif available_items == 0:
-                return {'available': False, 'message': f'No items available (0/{total_items})'}
+                return {
+                    'available': False,
+                    'message': f'No items available (0/{total_items})',
+                    'details': {
+                        'total_items': total_items,
+                        'available_items': available_items,
+                        'item_details': item_details
+                    }
+                }
             else:
-                return {'available': False, 'message': f'Partial stock ({available_items}/{total_items} items)'}
+                return {
+                    'available': False,
+                    'message': f'Partial stock ({available_items}/{total_items} items)',
+                    'details': {
+                        'total_items': total_items,
+                        'available_items': available_items,
+                        'item_details': item_details
+                    }
+                }
         else:
             if not self.item or not self.quantity:
-                return {'available': False, 'message': 'Invalid request'}
+                return {
+                    'available': False,
+                    'message': 'Invalid request',
+                    'details': {'requested': 0, 'available': 0, 'can_fulfill': False}
+                }
 
-            if self.item.can_fulfill_quantity(self.quantity):
-                return {'available': True, 'message': f'{self.item.current_stock} {self.item.unit} available'}
+            can_fulfill = self.item.can_fulfill_quantity(self.quantity)
+            if can_fulfill:
+                return {
+                    'available': True,
+                    'message': f'{self.item.current_stock} {self.item.unit} available',
+                    'details': {
+                        'requested': self.quantity,
+                        'available': self.item.current_stock,
+                        'can_fulfill': True,
+                        'unit': self.item.unit
+                    }
+                }
             else:
-                return {'available': False, 'message': f'Only {self.item.current_stock} {self.item.unit} available'}
+                return {
+                    'available': False,
+                    'message': f'Only {self.item.current_stock} {self.item.unit} available',
+                    'details': {
+                        'requested': self.quantity,
+                        'available': self.item.current_stock,
+                        'can_fulfill': False,
+                        'shortage': self.quantity - self.item.current_stock,
+                        'unit': self.item.unit
+                    }
+                }
+
+    def get_release_progress(self):
+        """Get release progress information for tracking"""
+        if self.status != 'RELEASED':
+            return {
+                'is_released': False,
+                'progress_percentage': 0,
+                'released_items': 0,
+                'total_items': 1 if not self.is_batch_request else self.request_items.count()
+            }
+
+        if not self.is_batch_request:
+            return {
+                'is_released': True,
+                'progress_percentage': 100,
+                'released_items': 1,
+                'total_items': 1,
+                'released_at': self.released_at,
+                'released_by': self.released_by.get_full_name() if self.released_by else 'Unknown'
+            }
+
+        total_items = self.request_items.count()
+        released_items = self.request_items.filter(released_quantity__isnull=False).count()
+        progress_percentage = (released_items / total_items * 100) if total_items > 0 else 0
+
+        return {
+            'is_released': True,
+            'progress_percentage': progress_percentage,
+            'released_items': released_items,
+            'total_items': total_items,
+            'released_at': self.released_at,
+            'released_by': self.released_by.get_full_name() if self.released_by else 'Unknown'
+        }
+
+    def can_partial_release(self):
+        """Check if request supports partial release (batch requests only)"""
+        if not self.is_batch_request or self.status != 'APPROVED':
+            return False
+
+        # Check if at least one item can be released
+        return any(
+            item.item.can_fulfill_quantity(item.approved_quantity or item.quantity)
+            for item in self.request_items.all()
+        )
 
     def release(self, released_by, remarks=""):
         """Release the approved request and update inventory"""
@@ -261,7 +372,138 @@ class SupplyRequest(models.Model):
         self.save()
 
         return True
-    
+
+    def release_with_tracking(self, released_by, remarks="", partial_release=False):
+        """Enhanced release method with detailed tracking and validation"""
+        from django.db import transaction
+
+        if not self.can_be_released() and not (partial_release and self.can_partial_release()):
+            return {
+                'success': False,
+                'message': 'Request cannot be released due to insufficient stock',
+                'details': self.get_stock_status()
+            }
+
+        released_items = []
+        failed_items = []
+
+        try:
+            with transaction.atomic():
+                if self.is_batch_request:
+                    # Release batch request
+                    for request_item in self.request_items.all():
+                        quantity_to_release = request_item.approved_quantity or request_item.quantity
+
+                        # Check if this specific item can be released
+                        if request_item.item.can_fulfill_quantity(quantity_to_release):
+                            # Update inventory
+                            request_item.item.current_stock -= quantity_to_release
+                            request_item.item.save()
+
+                            # Mark item as released
+                            request_item.released_quantity = quantity_to_release
+                            request_item.save()
+
+                            # Create inventory transaction
+                            InventoryTransaction.objects.create(
+                                item=request_item.item,
+                                transaction_type='OUT',
+                                quantity=quantity_to_release,
+                                reference_request=self,
+                                performed_by=released_by,
+                                remarks=f"Released for batch request {self.request_id} - {request_item.item.name}"
+                            )
+
+                            released_items.append({
+                                'item': request_item.item.name,
+                                'quantity': quantity_to_release,
+                                'unit': request_item.item.unit
+                            })
+                        else:
+                            failed_items.append({
+                                'item': request_item.item.name,
+                                'requested': quantity_to_release,
+                                'available': request_item.item.current_stock,
+                                'unit': request_item.item.unit
+                            })
+
+                            if not partial_release:
+                                return {
+                                    'success': False,
+                                    'message': f'Insufficient stock for {request_item.item.name}',
+                                    'details': {
+                                        'failed_item': request_item.item.name,
+                                        'requested': quantity_to_release,
+                                        'available': request_item.item.current_stock
+                                    }
+                                }
+                else:
+                    # Release single item request
+                    if self.item.can_fulfill_quantity(self.quantity):
+                        # Update inventory
+                        self.item.current_stock -= self.quantity
+                        self.item.save()
+
+                        # Create inventory transaction
+                        InventoryTransaction.objects.create(
+                            item=self.item,
+                            transaction_type='OUT',
+                            quantity=self.quantity,
+                            reference_request=self,
+                            performed_by=released_by,
+                            remarks=f"Released for request {self.request_id}"
+                        )
+
+                        released_items.append({
+                            'item': self.item.name,
+                            'quantity': self.quantity,
+                            'unit': self.item.unit
+                        })
+                    else:
+                        return {
+                            'success': False,
+                            'message': f'Insufficient stock for {self.item.name}',
+                            'details': {
+                                'requested': self.quantity,
+                                'available': self.item.current_stock
+                            }
+                        }
+
+                # Update request status
+                self.status = 'RELEASED'
+                self.released_by = released_by
+                self.released_at = timezone.now()
+                self.release_remarks = remarks
+                self.save()
+
+                # Create audit log
+                AuditLog.objects.create(
+                    user=released_by,
+                    action='RELEASE',
+                    model_name='SupplyRequest',
+                    object_id=self.id,
+                    details=f"Released request {self.request_id} - {len(released_items)} items released"
+                )
+
+                return {
+                    'success': True,
+                    'message': f'Successfully released {len(released_items)} items',
+                    'details': {
+                        'released_items': released_items,
+                        'failed_items': failed_items,
+                        'partial_release': len(failed_items) > 0,
+                        'released_at': self.released_at,
+                        'released_by': released_by.get_full_name()
+                    }
+                }
+
+        except Exception as e:
+            return {
+                'success': False,
+                'message': f'Error during release: {str(e)}',
+                'details': {'error': str(e)}
+            }
+
     @property
     def total_items(self):
         """Get total number of items in this request"""

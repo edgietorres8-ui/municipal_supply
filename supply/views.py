@@ -275,59 +275,182 @@ def inventory(request):
 @login_required
 @role_required('GSO')
 def release_management(request):
-    """Release management dashboard for approved requests"""
-    # Get filter parameters
-    department_filter = request.GET.get('department', '')
-    search_query = request.GET.get('search', '')
-    sort_by = request.GET.get('sort', '-approved_at')
+    """Enhanced release management dashboard for approved requests"""
+    from datetime import datetime
+    import logging
 
-    # Base queryset - only approved requests
-    requests = SupplyRequest.objects.filter(status='APPROVED').select_related(
-        'item', 'requester', 'requester__userprofile', 'approved_by'
-    ).prefetch_related('request_items__item')
+    logger = logging.getLogger(__name__)
 
-    # Apply filters
-    if department_filter:
-        requests = requests.filter(department__icontains=department_filter)
+    try:
+        # Get filter parameters with validation
+        department_filter = request.GET.get('department', '').strip()
+        search_query = request.GET.get('search', '').strip()
+        sort_by = request.GET.get('sort', '-approved_at')
+        stock_filter = request.GET.get('stock_filter', '')
+        request_type_filter = request.GET.get('request_type', '')
+        date_from = request.GET.get('date_from', '')
+        date_to = request.GET.get('date_to', '')
 
-    if search_query:
-        requests = requests.filter(
-            Q(request_id__icontains=search_query) |
-            Q(item__name__icontains=search_query) |
-            Q(purpose__icontains=search_query) |
-            Q(requester__first_name__icontains=search_query) |
-            Q(requester__last_name__icontains=search_query)
-        )
+        # Validate and sanitize inputs
+        if len(search_query) > 100:
+            search_query = search_query[:100]
+            messages.warning(request, 'Search query was truncated to 100 characters.')
 
-    # Apply sorting
-    valid_sort_fields = ['approved_at', '-approved_at', 'department', '-department', 'item__name', '-item__name']
-    if sort_by in valid_sort_fields:
-        requests = requests.order_by(sort_by)
-    else:
-        requests = requests.order_by('-approved_at')
+        if department_filter and len(department_filter) > 100:
+            department_filter = department_filter[:100]
+            messages.warning(request, 'Department filter was truncated.')
 
-    # Pagination
-    paginator = Paginator(requests, 15)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
+        # Validate stock filter
+        valid_stock_filters = ['', 'available', 'insufficient', 'partial']
+        if stock_filter not in valid_stock_filters:
+            stock_filter = ''
+            messages.warning(request, 'Invalid stock filter applied. Showing all requests.')
 
-    # Get unique departments for filter dropdown
-    departments = SupplyRequest.objects.filter(status='APPROVED').values_list('department', flat=True).distinct().order_by('department')
+        # Validate request type filter
+        valid_request_types = ['', 'single', 'batch']
+        if request_type_filter not in valid_request_types:
+            request_type_filter = ''
+            messages.warning(request, 'Invalid request type filter applied. Showing all types.')
 
-    context = {
-        'page_obj': page_obj,
-        'department_filter': department_filter,
-        'search_query': search_query,
-        'sort_by': sort_by,
-        'departments': departments,
-        'total_approved': requests.count(),
-    }
+        # Base queryset - only approved requests
+        requests = SupplyRequest.objects.filter(status='APPROVED').select_related(
+            'item', 'requester', 'requester__userprofile', 'approved_by'
+        ).prefetch_related('request_items__item')
 
-    # Return partial template for HTMX requests
-    if request.headers.get('HX-Request'):
-        return render(request, 'supply/gso/release_list.html', context)
+        # Apply filters
+        if department_filter:
+            requests = requests.filter(department__icontains=department_filter)
 
-    return render(request, 'supply/gso/release_management.html', context)
+        if search_query:
+            requests = requests.filter(
+                Q(request_id__icontains=search_query) |
+                Q(item__name__icontains=search_query) |
+                Q(purpose__icontains=search_query) |
+                Q(requester__first_name__icontains=search_query) |
+                Q(requester__last_name__icontains=search_query) |
+                Q(requester__username__icontains=search_query) |
+                Q(request_items__item__name__icontains=search_query)
+            ).distinct()
+
+        # New: Stock availability filter
+        if stock_filter == 'available':
+            # Filter requests that can be fully released
+            available_requests = []
+            for req in requests:
+                if req.can_be_released():
+                    available_requests.append(req.id)
+            requests = requests.filter(id__in=available_requests)
+        elif stock_filter == 'insufficient':
+            # Filter requests with insufficient stock
+            insufficient_requests = []
+            for req in requests:
+                if not req.can_be_released():
+                    insufficient_requests.append(req.id)
+            requests = requests.filter(id__in=insufficient_requests)
+        elif stock_filter == 'partial':
+            # Filter batch requests that can be partially released
+            partial_requests = []
+            for req in requests:
+                if req.is_batch_request and req.can_partial_release() and not req.can_be_released():
+                    partial_requests.append(req.id)
+            requests = requests.filter(id__in=partial_requests)
+
+        # New: Request type filter
+        if request_type_filter == 'single':
+            requests = requests.filter(is_batch_request=False)
+        elif request_type_filter == 'batch':
+            requests = requests.filter(is_batch_request=True)
+
+        # New: Date range filter
+        if date_from:
+            try:
+                from_date = datetime.strptime(date_from, '%Y-%m-%d').date()
+                requests = requests.filter(approved_at__date__gte=from_date)
+            except ValueError:
+                pass
+
+        if date_to:
+            try:
+                to_date = datetime.strptime(date_to, '%Y-%m-%d').date()
+                requests = requests.filter(approved_at__date__lte=to_date)
+            except ValueError:
+                pass
+
+        # Apply sorting
+        valid_sort_fields = [
+            'approved_at', '-approved_at', 'department', '-department',
+            'item__name', '-item__name', 'requester__last_name', '-requester__last_name'
+        ]
+        if sort_by in valid_sort_fields:
+            requests = requests.order_by(sort_by)
+        else:
+            requests = requests.order_by('-approved_at')
+
+        # Pagination with customizable page size
+        page_size = int(request.GET.get('page_size', 12))
+        page_size = min(max(page_size, 6), 24)  # Limit between 6 and 24
+        paginator = Paginator(requests, page_size)
+        page_number = request.GET.get('page')
+        page_obj = paginator.get_page(page_number)
+
+        # Get unique departments for filter dropdown
+        departments = SupplyRequest.objects.filter(status='APPROVED').values_list('department', flat=True).distinct().order_by('department')
+
+        # Calculate enhanced stats
+        total_approved = requests.count()
+        available_count = sum(1 for req in page_obj if req.can_be_released())
+        partial_count = sum(1 for req in page_obj if req.is_batch_request and req.can_partial_release() and not req.can_be_released())
+        insufficient_count = sum(1 for req in page_obj if not req.can_be_released() and not (req.is_batch_request and req.can_partial_release()))
+
+        context = {
+            'page_obj': page_obj,
+            'departments': departments,
+            'department_filter': department_filter,
+            'search_query': search_query,
+            'sort_by': sort_by,
+            'stock_filter': stock_filter,
+            'request_type_filter': request_type_filter,
+            'date_from': date_from,
+            'date_to': date_to,
+            'page_size': page_size,
+            'total_approved': total_approved,
+            'available_count': available_count,
+            'partial_count': partial_count,
+            'insufficient_count': insufficient_count,
+        }
+
+        # Return partial template for HTMX requests
+        if request.headers.get('HX-Request'):
+            return render(request, 'supply/gso/release_list.html', context)
+
+        return render(request, 'supply/gso/release_management.html', context)
+
+    except Exception as e:
+        logger.error(f"Error in release_management view: {str(e)}", exc_info=True)
+        messages.error(request, 'An error occurred while loading the release management page. Please try again.')
+
+        # Return a minimal context for error recovery
+        context = {
+            'page_obj': [],
+            'departments': [],
+            'department_filter': '',
+            'search_query': '',
+            'sort_by': '-approved_at',
+            'stock_filter': '',
+            'request_type_filter': '',
+            'date_from': '',
+            'date_to': '',
+            'page_size': 12,
+            'total_approved': 0,
+            'available_count': 0,
+            'partial_count': 0,
+            'insufficient_count': 0,
+        }
+
+        if request.headers.get('HX-Request'):
+            return render(request, 'supply/gso/release_list.html', context)
+
+        return render(request, 'supply/gso/release_management.html', context)
 
 
 @login_required
@@ -1379,32 +1502,97 @@ def batch_operations(request):
 
         elif action == 'bulk_release':
             release_notes = request.POST.get('release_notes', 'Bulk release')
+            allow_partial = request.POST.get('allow_partial', 'false') == 'true'
             released_count = 0
             failed_count = 0
+            partial_count = 0
+            release_details = []
 
             for req in requests_to_process:
-                if req.can_be_released():
-                    if req.release(request.user, release_notes):
+                if req.can_be_released() or (allow_partial and req.can_partial_release()):
+                    release_result = req.release_with_tracking(
+                        released_by=request.user,
+                        remarks=release_notes,
+                        partial_release=allow_partial
+                    )
+
+                    if release_result['success']:
                         # Send notification to department user
                         _send_release_notification(req)
                         released_count += 1
+
+                        if release_result['details'].get('partial_release'):
+                            partial_count += 1
+
+                        release_details.append({
+                            'request_id': req.request_id,
+                            'success': True,
+                            'details': release_result['details']
+                        })
                     else:
                         failed_count += 1
+                        release_details.append({
+                            'request_id': req.request_id,
+                            'success': False,
+                            'error': release_result['message']
+                        })
                 else:
                     failed_count += 1
+                    stock_status = req.get_stock_status()
+                    release_details.append({
+                        'request_id': req.request_id,
+                        'success': False,
+                        'error': f'Cannot release: {stock_status["message"]}'
+                    })
 
+            # Enhanced success/error messages
             if released_count > 0:
-                messages.success(request, f'Successfully released {released_count} request(s).')
+                success_msg = f'Successfully released {released_count} request(s).'
+                if partial_count > 0:
+                    success_msg += f' ({partial_count} partial releases)'
+                messages.success(request, success_msg)
+
+                # Log bulk release with detailed information
+                log_bulk_operation(
+                    user=request.user,
+                    action_type='RELEASE',
+                    objects=[req for req in requests_to_process if req.status == 'RELEASED'],
+                    request=request,
+                    additional_data={
+                        'release_notes': release_notes,
+                        'allow_partial': allow_partial,
+                        'release_details': release_details
+                    }
+                )
             if failed_count > 0:
                 messages.warning(request, f'Failed to release {failed_count} request(s) due to insufficient stock or invalid status.')
 
         # Return HTMX response if it's an HTMX request
         if request.headers.get('HX-Request'):
-            processed_count = approved_count if action == 'bulk_approve' else (rejected_count if action == 'bulk_reject' else released_count)
-            return render(request, 'supply/gso/batch_success.html', {
-                'action': action,
-                'processed_count': processed_count
-            })
+            if action == 'bulk_approve':
+                processed_count = approved_count
+                context = {
+                    'action': action,
+                    'processed_count': processed_count,
+                    'failed_count': failed_count
+                }
+            elif action == 'bulk_reject':
+                processed_count = rejected_count
+                context = {
+                    'action': action,
+                    'processed_count': processed_count
+                }
+            elif action == 'bulk_release':
+                processed_count = released_count
+                context = {
+                    'action': action,
+                    'processed_count': processed_count,
+                    'failed_count': failed_count,
+                    'partial_count': partial_count,
+                    'release_details': release_details
+                }
+
+            return render(request, 'supply/gso/enhanced_batch_success.html', context)
     
     return redirect('supply:gso_dashboard')
 
@@ -1506,105 +1694,114 @@ def reject_request(request, request_id):
 
 def _render_release_list_htmx(request):
     """Helper function to render the release list for HTMX responses"""
-    # Get filter parameters
-    department_filter = request.GET.get('department', '')
-    search_query = request.GET.get('search', '')
-    sort_by = request.GET.get('sort', '-approved_at')
+    # Create a copy of the request with HX-Request header to ensure HTMX response
+    request.META['HX-Request'] = 'true'
 
-    # Base queryset - only approved requests
-    requests = SupplyRequest.objects.filter(status='APPROVED').select_related(
-        'item', 'requester', 'requester__userprofile', 'approved_by'
-    ).prefetch_related('request_items__item')
-
-    # Apply filters
-    if department_filter:
-        requests = requests.filter(department__icontains=department_filter)
-
-    if search_query:
-        requests = requests.filter(
-            Q(request_id__icontains=search_query) |
-            Q(requester__first_name__icontains=search_query) |
-            Q(requester__last_name__icontains=search_query) |
-            Q(department__icontains=search_query) |
-            Q(item__name__icontains=search_query) |
-            Q(request_items__item__name__icontains=search_query)
-        ).distinct()
-
-    # Apply sorting
-    if sort_by in ['-approved_at', 'approved_at', '-created_at', 'created_at', 'department', '-department']:
-        requests = requests.order_by(sort_by)
-
-    # Paginate
-    paginator = Paginator(requests, 10)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
-
-    return render(request, 'supply/gso/release_list.html', {
-        'page_obj': page_obj,
-        'department_filter': department_filter,
-        'search_query': search_query,
-        'sort_by': sort_by,
-    })
+    # Call the main release_management view which already handles HTMX correctly
+    return release_management(request)
 
 
 @login_required
 @role_required('GSO')
 def release_request(request, request_id):
-    """Release supplies for an approved request"""
-    supply_request = get_object_or_404(SupplyRequest, id=request_id)
+    """Enhanced release supplies for an approved request"""
+    import logging
 
-    if request.method == 'POST':
-        if supply_request.status == 'APPROVED':
-            remarks = request.POST.get('release_remarks', '')
+    logger = logging.getLogger(__name__)
 
-            # Use the new can_be_released method that handles both single and batch requests
-            if supply_request.can_be_released():
-                if supply_request.release(request.user, remarks):
-                    messages.success(request, f'Supplies for request {supply_request.request_id} released successfully.')
+    try:
+        # Validate request_id
+        try:
+            request_id = int(request_id)
+        except (ValueError, TypeError):
+            messages.error(request, 'Invalid request ID provided.')
+            return redirect('supply:release_management')
 
-                    # Log audit event
-                    log_request_action(
-                        user=request.user,
-                        action_type='RELEASE',
-                        supply_request=supply_request,
-                        request=request,
-                        additional_data={'release_remarks': remarks}
+        supply_request = get_object_or_404(SupplyRequest, id=request_id)
+
+        # Additional security check
+        if supply_request.status != 'APPROVED':
+            messages.error(request, 'Only approved requests can be released.')
+            return redirect('supply:release_management')
+
+        if request.method == 'POST':
+            if supply_request.status == 'APPROVED':
+                remarks = request.POST.get('release_remarks', '')
+                allow_partial = request.POST.get('allow_partial', 'false') == 'true'
+
+                # Use the enhanced release method with detailed tracking
+                if supply_request.can_be_released() or (allow_partial and supply_request.can_partial_release()):
+                    release_result = supply_request.release_with_tracking(
+                        released_by=request.user,
+                        remarks=remarks,
+                        partial_release=allow_partial
                     )
 
-                    # Send notification to department user
-                    _send_release_notification(supply_request)
+                    if release_result['success']:
+                        success_msg = release_result['message']
+                        if release_result['details'].get('partial_release'):
+                            success_msg += f" (Partial release: {len(release_result['details']['released_items'])} items released)"
 
-                    # Return HTMX response with updated page
-                    if request.headers.get('HX-Request'):
-                        # Check if the request came from the release management page
-                        referer = request.META.get('HTTP_REFERER', '')
-                        if 'releases' in referer:
-                            # Return updated release list for release management page
-                            return _render_release_list_htmx(request)
-                        else:
-                            # Return updated request detail for individual request pages
-                            return render(request, 'supply/gso/request_detail.html', {
-                                'request': supply_request,
-                                'can_approve': False,
-                                'can_release': False,
+                        messages.success(request, success_msg)
+
+                        # Log audit event with detailed information
+                        log_request_action(
+                            user=request.user,
+                            action_type='RELEASE',
+                            supply_request=supply_request,
+                            request=request,
+                            additional_data={
+                                'release_remarks': remarks,
+                                'released_items': release_result['details']['released_items'],
+                                'failed_items': release_result['details']['failed_items'],
+                                'partial_release': release_result['details']['partial_release']
+                            }
+                        )
+
+                        # Send notification to department user
+                        _send_release_notification(supply_request)
+
+                        # Return HTMX response with updated page
+                        if request.headers.get('HX-Request'):
+                            # Check if the request came from the release management page
+                            referer = request.META.get('HTTP_REFERER', '')
+                            if 'releases' in referer:
+                                # Return enhanced success modal for release management page
+                                return render(request, 'supply/gso/enhanced_release_success_modal.html', {
+                                    'success_message': success_msg,
+                                    'release_details': release_result['details'],
+                                    'supply_request': supply_request
+                                })
+                            else:
+                                # Return updated request detail for individual request pages
+                                return render(request, 'supply/gso/request_detail.html', {
+                                    'request': supply_request,
+                                    'can_approve': False,
+                                    'can_release': False,
                                 'inventory_available': supply_request.can_be_released(),
                                 'item_missing': supply_request.is_batch_request and not supply_request.request_items.exists(),
                             })
                 else:
-                    messages.error(request, 'Failed to release supplies.')
+                    error_msg = release_result['message']
+                    messages.error(request, error_msg)
                     # Return error response for HTMX
                     if request.headers.get('HX-Request'):
                         # Check if the request came from the release management page
                         referer = request.META.get('HTTP_REFERER', '')
                         if 'releases' in referer:
-                            # Return updated release list with error message
-                            return _render_release_list_htmx(request)
+                            # Return enhanced error modal for release management page
+                            return render(request, 'supply/gso/enhanced_release_error_modal.html', {
+                                'error_message': error_msg,
+                                'error_details': release_result.get('details', {}),
+                                'supply_request': supply_request
+                            })
                         else:
                             return render(request, 'supply/gso/release_error.html', {
-                                'error_message': 'Failed to release supplies. Please try again.'
+                                'error_message': error_msg,
+                                'error_details': release_result.get('details', {})
                             })
             else:
-                # Get detailed error message using the new method
+                # Get detailed error message using the enhanced method
                 stock_status = supply_request.get_stock_status()
                 error_msg = f'Cannot release supplies: {stock_status["message"]}'
                 messages.error(request, error_msg)
@@ -1613,11 +1810,16 @@ def release_request(request, request_id):
                     # Check if the request came from the release management page
                     referer = request.META.get('HTTP_REFERER', '')
                     if 'releases' in referer:
-                        # Return updated release list with error message
-                        return _render_release_list_htmx(request)
+                        # Return enhanced error modal for release management page
+                        return render(request, 'supply/gso/enhanced_release_error_modal.html', {
+                            'error_message': error_msg,
+                            'stock_status': stock_status,
+                            'supply_request': supply_request
+                        })
                     else:
                         return render(request, 'supply/gso/release_error.html', {
-                            'error_message': error_msg
+                            'error_message': error_msg,
+                            'stock_status': stock_status
                         })
         else:
             error_msg = 'Request must be approved before supplies can be released.'
@@ -1634,8 +1836,28 @@ def release_request(request, request_id):
                         'error_message': error_msg
                     })
 
-    # Return to request detail page
-    return redirect('supply:gso_request_detail', request_id=request_id)
+        # Return to request detail page
+        return redirect('supply:gso_request_detail', request_id=request_id)
+
+    except Exception as e:
+        logger.error(f"Error in release_request view for request {request_id}: {str(e)}", exc_info=True)
+        messages.error(request, 'An unexpected error occurred while processing the release. Please try again.')
+
+        # Return appropriate error response
+        if request.headers.get('HX-Request'):
+            referer = request.META.get('HTTP_REFERER', '')
+            if 'releases' in referer:
+                return render(request, 'supply/gso/enhanced_release_error_modal.html', {
+                    'error_message': 'An unexpected error occurred while processing the release.',
+                    'error_details': {'error': str(e)}
+                })
+            else:
+                return render(request, 'supply/gso/release_error.html', {
+                    'error_message': 'An unexpected error occurred while processing the release.',
+                    'error_details': {'error': str(e)}
+                })
+
+        return redirect('supply:release_management')
 
 
 def _send_approval_notification(supply_request, action):
