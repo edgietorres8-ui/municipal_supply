@@ -397,3 +397,127 @@ class BatchRequestForm(forms.Form):
         if purpose and len(purpose.strip()) < 10:
             raise forms.ValidationError("Purpose must be at least 10 characters long.")
         return purpose
+
+
+class UserManagementForm(forms.ModelForm):
+    """Form for creating and editing department users"""
+    password = forms.CharField(
+        widget=forms.PasswordInput(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Enter password'
+        }),
+        required=False,
+        help_text="Leave blank to keep current password when editing"
+    )
+
+    confirm_password = forms.CharField(
+        widget=forms.PasswordInput(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Confirm password'
+        }),
+        required=False
+    )
+
+    department = forms.CharField(
+        widget=forms.TextInput(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Enter department name'
+        })
+    )
+
+    phone = forms.CharField(
+        widget=forms.TextInput(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Enter phone number'
+        }),
+        required=False
+    )
+
+    class Meta:
+        model = User
+        fields = ['username', 'first_name', 'last_name', 'email', 'is_active']
+        widgets = {
+            'username': forms.TextInput(attrs={
+                'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+                'placeholder': 'Enter username'
+            }),
+            'first_name': forms.TextInput(attrs={
+                'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+                'placeholder': 'Enter first name'
+            }),
+            'last_name': forms.TextInput(attrs={
+                'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+                'placeholder': 'Enter last name'
+            }),
+            'email': forms.EmailInput(attrs={
+                'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+                'placeholder': 'Enter email address'
+            }),
+            'is_active': forms.CheckboxInput(attrs={
+                'class': 'h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded'
+            })
+        }
+
+    def clean(self):
+        cleaned_data = super().clean()
+        password = cleaned_data.get('password')
+        confirm_password = cleaned_data.get('confirm_password')
+
+        if password and password != confirm_password:
+            raise forms.ValidationError("Passwords do not match.")
+
+        return cleaned_data
+
+
+class UserSearchForm(forms.Form):
+    """Form for searching and filtering users"""
+    search = forms.CharField(
+        required=False,
+        widget=forms.TextInput(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Search by name, username, email, or department...'
+        })
+    )
+
+    department = forms.CharField(
+        required=False,
+        widget=forms.TextInput(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Filter by department'
+        })
+    )
+
+    status = forms.ChoiceField(
+        choices=[
+            ('', 'All Users'),
+            ('active', 'Active Users'),
+            ('inactive', 'Inactive Users')
+        ],
+        required=False,
+        widget=forms.Select(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm'
+        })
+    )
+
+
+class BatchRequestApprovalForm(forms.Form):
+    """Form for approving/rejecting batch requests with individual item control"""
+    action = forms.ChoiceField(
+        choices=[
+            ('approve_all', 'Approve All Items'),
+            ('reject_all', 'Reject All Items'),
+            ('individual', 'Individual Item Actions')
+        ],
+        widget=forms.RadioSelect(attrs={
+            'class': 'h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300'
+        })
+    )
+
+    remarks = forms.CharField(
+        widget=forms.Textarea(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'rows': 3,
+            'placeholder': 'Add remarks for this decision...'
+        }),
+        required=False
+    )

@@ -10,8 +10,9 @@ from django.db.models import Q, F
 from django.core.mail import send_mail
 from django.conf import settings
 from django.utils import timezone
-from .forms import UserRegistrationForm, UserProfileForm, SupplyItemForm, StockAdjustmentForm, SupplyRequestForm, RequestFilterForm, ItemSearchForm, BatchRequestForm
-from .models import SupplyItem, InventoryTransaction, SupplyRequest
+from .forms import UserRegistrationForm, UserProfileForm, SupplyItemForm, StockAdjustmentForm, SupplyRequestForm, RequestFilterForm, ItemSearchForm, BatchRequestForm, UserManagementForm, UserSearchForm, BatchRequestApprovalForm
+from .models import SupplyItem, InventoryTransaction, SupplyRequest, UserProfile
+from django.contrib.auth.models import User
 from .decorators import role_required
 from .audit import log_audit_event, log_request_action, log_bulk_operation
 
@@ -127,10 +128,37 @@ def gso_dashboard(request):
     approved_requests = SupplyRequest.objects.filter(status='APPROVED').count()
     released_requests = SupplyRequest.objects.filter(status='RELEASED').count()
     rejected_requests = SupplyRequest.objects.filter(status='REJECTED').count()
-    
+
+    # Batch request statistics
+    batch_requests = SupplyRequest.objects.filter(is_batch_request=True).count()
+    single_requests = SupplyRequest.objects.filter(is_batch_request=False).count()
+    pending_batch_requests = SupplyRequest.objects.filter(status='PENDING', is_batch_request=True).count()
+
+    # User statistics
+    from django.contrib.auth.models import User
+    total_users = User.objects.filter(userprofile__role='DEPARTMENT').count()
+    active_users = User.objects.filter(userprofile__role='DEPARTMENT', is_active=True).count()
+
+    # Recent user registrations (last 30 days)
+    from datetime import datetime, timedelta
+    month_ago = datetime.now() - timedelta(days=30)
+    recent_users = User.objects.filter(
+        userprofile__role='DEPARTMENT',
+        date_joined__gte=month_ago
+    ).count()
+
+    # Low stock items
+    low_stock_items = SupplyItem.objects.filter(
+        current_stock__lte=F('minimum_stock')
+    ).count()
+
+    # Recent activity (last 7 days)
+    week_ago = datetime.now() - timedelta(days=7)
+    recent_requests = SupplyRequest.objects.filter(created_at__gte=week_ago).count()
+
     # Get unique departments for filter dropdown
     departments = SupplyRequest.objects.values_list('department', flat=True).distinct().order_by('department')
-    
+
     context = {
         'page_obj': page_obj,
         'status_filter': status_filter,
@@ -143,6 +171,14 @@ def gso_dashboard(request):
         'approved_requests': approved_requests,
         'released_requests': released_requests,
         'rejected_requests': rejected_requests,
+        'batch_requests': batch_requests,
+        'single_requests': single_requests,
+        'pending_batch_requests': pending_batch_requests,
+        'total_users': total_users,
+        'active_users': active_users,
+        'recent_users': recent_users,
+        'low_stock_items': low_stock_items,
+        'recent_requests': recent_requests,
         'status_choices': SupplyRequest.STATUS_CHOICES,
     }
     
@@ -1762,3 +1798,393 @@ def search_items(request):
     }
 
     return render(request, 'supply/requests/items_grid.html', context)
+
+
+@login_required
+@role_required('GSO')
+def user_management(request):
+    """User management interface for GSO administrators"""
+    search_form = UserSearchForm(request.GET)
+    users_queryset = User.objects.filter(userprofile__role='DEPARTMENT').select_related('userprofile')
+
+    # Apply filters
+    if search_form.is_valid():
+        search_query = search_form.cleaned_data.get('search')
+        department_filter = search_form.cleaned_data.get('department')
+        status_filter = search_form.cleaned_data.get('status')
+
+        if search_query:
+            users_queryset = users_queryset.filter(
+                Q(username__icontains=search_query) |
+                Q(first_name__icontains=search_query) |
+                Q(last_name__icontains=search_query) |
+                Q(email__icontains=search_query) |
+                Q(userprofile__department__icontains=search_query)
+            )
+
+        if department_filter:
+            users_queryset = users_queryset.filter(userprofile__department__icontains=department_filter)
+
+        if status_filter == 'active':
+            users_queryset = users_queryset.filter(is_active=True)
+        elif status_filter == 'inactive':
+            users_queryset = users_queryset.filter(is_active=False)
+
+    # Pagination
+    paginator = Paginator(users_queryset, 15)
+    page_number = request.GET.get('page')
+    page_obj = paginator.get_page(page_number)
+
+    # Statistics
+    total_users = User.objects.filter(userprofile__role='DEPARTMENT').count()
+    active_users = User.objects.filter(userprofile__role='DEPARTMENT', is_active=True).count()
+    inactive_users = total_users - active_users
+
+    # Recent registrations (last 30 days)
+    from datetime import datetime, timedelta
+    month_ago = datetime.now() - timedelta(days=30)
+    recent_registrations = User.objects.filter(
+        userprofile__role='DEPARTMENT',
+        date_joined__gte=month_ago
+    ).count()
+
+    context = {
+        'page_obj': page_obj,
+        'search_form': search_form,
+        'total_users': total_users,
+        'active_users': active_users,
+        'inactive_users': inactive_users,
+        'recent_registrations': recent_registrations,
+    }
+
+    return render(request, 'supply/gso/user_management.html', context)
+
+
+@login_required
+@role_required('GSO')
+def user_create(request):
+    """Create new department user"""
+    if request.method == 'POST':
+        form = UserManagementForm(request.POST)
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    # Create user
+                    user = form.save(commit=False)
+                    if form.cleaned_data['password']:
+                        user.set_password(form.cleaned_data['password'])
+                    else:
+                        user.set_password('municipal123')  # Default password
+                    user.save()
+
+                    # Create user profile
+                    UserProfile.objects.create(
+                        user=user,
+                        role='DEPARTMENT',
+                        department=form.cleaned_data['department'],
+                        phone=form.cleaned_data.get('phone', '')
+                    )
+
+                    # Log audit event
+                    log_audit_event(
+                        user=request.user,
+                        action_type='CREATE',
+                        object_type='User',
+                        object_id=str(user.id),
+                        object_repr=str(user),
+                        changes={'created_user': user.username, 'department': form.cleaned_data['department']},
+                        request=request
+                    )
+
+                    messages.success(request, f'User {user.username} created successfully.')
+                    return redirect('supply:user_management')
+
+            except Exception as e:
+                messages.error(request, f'Error creating user: {str(e)}')
+    else:
+        form = UserManagementForm()
+
+    context = {
+        'form': form,
+        'action': 'Create',
+        'submit_url': reverse('supply:user_create')
+    }
+
+    return render(request, 'supply/gso/user_form.html', context)
+
+
+@login_required
+@role_required('GSO')
+def user_edit(request, user_id):
+    """Edit existing department user"""
+    user = get_object_or_404(User, id=user_id, userprofile__role='DEPARTMENT')
+
+    if request.method == 'POST':
+        form = UserManagementForm(request.POST, instance=user)
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    # Track changes
+                    old_data = {
+                        'username': user.username,
+                        'email': user.email,
+                        'first_name': user.first_name,
+                        'last_name': user.last_name,
+                        'is_active': user.is_active,
+                        'department': user.userprofile.department if hasattr(user, 'userprofile') else '',
+                        'phone': user.userprofile.phone if hasattr(user, 'userprofile') else ''
+                    }
+
+                    # Update user
+                    user = form.save(commit=False)
+                    if form.cleaned_data['password']:
+                        user.set_password(form.cleaned_data['password'])
+                    user.save()
+
+                    # Update profile
+                    if hasattr(user, 'userprofile'):
+                        user.userprofile.department = form.cleaned_data['department']
+                        user.userprofile.phone = form.cleaned_data.get('phone', '')
+                        user.userprofile.save()
+
+                    # Track changes
+                    new_data = {
+                        'username': user.username,
+                        'email': user.email,
+                        'first_name': user.first_name,
+                        'last_name': user.last_name,
+                        'is_active': user.is_active,
+                        'department': user.userprofile.department,
+                        'phone': user.userprofile.phone
+                    }
+
+                    changes = {k: {'old': old_data[k], 'new': new_data[k]}
+                              for k in old_data if old_data[k] != new_data[k]}
+
+                    # Log audit event
+                    log_audit_event(
+                        user=request.user,
+                        action_type='UPDATE',
+                        object_type='User',
+                        object_id=str(user.id),
+                        object_repr=str(user),
+                        changes=changes,
+                        request=request
+                    )
+
+                    messages.success(request, f'User {user.username} updated successfully.')
+                    return redirect('supply:user_management')
+
+            except Exception as e:
+                messages.error(request, f'Error updating user: {str(e)}')
+    else:
+        # Pre-populate form with existing data
+        initial_data = {
+            'department': user.userprofile.department if hasattr(user, 'userprofile') else '',
+            'phone': user.userprofile.phone if hasattr(user, 'userprofile') else ''
+        }
+        form = UserManagementForm(instance=user, initial=initial_data)
+
+    context = {
+        'form': form,
+        'user_obj': user,
+        'action': 'Edit',
+        'submit_url': reverse('supply:user_edit', args=[user.id])
+    }
+
+    return render(request, 'supply/gso/user_form.html', context)
+
+
+@login_required
+@role_required('GSO')
+def user_toggle_status(request, user_id):
+    """Toggle user active/inactive status"""
+    if request.method == 'POST':
+        user = get_object_or_404(User, id=user_id, userprofile__role='DEPARTMENT')
+
+        old_status = user.is_active
+        user.is_active = not user.is_active
+        user.save()
+
+        # Log audit event
+        log_audit_event(
+            user=request.user,
+            action_type='UPDATE',
+            object_type='User',
+            object_id=str(user.id),
+            object_repr=str(user),
+            changes={'is_active': {'old': old_status, 'new': user.is_active}},
+            request=request
+        )
+
+        status_text = 'activated' if user.is_active else 'deactivated'
+        messages.success(request, f'User {user.username} has been {status_text}.')
+
+    return redirect('supply:user_management')
+
+
+@login_required
+@role_required('GSO')
+def user_reset_password(request, user_id):
+    """Reset user password"""
+    if request.method == 'POST':
+        user = get_object_or_404(User, id=user_id, userprofile__role='DEPARTMENT')
+
+        # Reset to default password
+        user.set_password('municipal123')
+        user.save()
+
+        # Log audit event
+        log_audit_event(
+            user=request.user,
+            action_type='UPDATE',
+            object_type='User',
+            object_id=str(user.id),
+            object_repr=str(user),
+            changes={'password_reset': True},
+            request=request
+        )
+
+        messages.success(request, f'Password reset for {user.username}. New password: municipal123')
+
+    return redirect('supply:user_management')
+
+
+@login_required
+@role_required('GSO')
+def user_delete(request, user_id):
+    """Delete user account"""
+    if request.method == 'POST':
+        user = get_object_or_404(User, id=user_id, userprofile__role='DEPARTMENT')
+
+        # Check if user has any requests
+        request_count = SupplyRequest.objects.filter(requester=user).count()
+
+        if request_count > 0:
+            messages.error(request, f'Cannot delete user {user.username}. User has {request_count} supply requests.')
+        else:
+            username = user.username
+
+            # Log audit event before deletion
+            log_audit_event(
+                user=request.user,
+                action_type='DELETE',
+                object_type='User',
+                object_id=str(user.id),
+                object_repr=str(user),
+                changes={'deleted_user': username},
+                request=request
+            )
+
+            user.delete()
+            messages.success(request, f'User {username} has been deleted.')
+
+    return redirect('supply:user_management')
+
+
+@login_required
+@role_required('GSO')
+def batch_request_detail(request, request_id):
+    """Enhanced request detail view for batch requests"""
+    supply_request = get_object_or_404(SupplyRequest, id=request_id)
+
+    if request.method == 'POST':
+        if supply_request.is_batch_request:
+            # Handle batch request approval
+            action = request.POST.get('action')
+            remarks = request.POST.get('remarks', '')
+
+            if action == 'approve_all':
+                supply_request.status = 'APPROVED'
+                supply_request.save()
+
+                # Update all items in the batch
+                for request_item in supply_request.request_items.all():
+                    request_item.approved_quantity = request_item.quantity
+                    request_item.remarks = remarks
+                    request_item.save()
+
+                messages.success(request, 'Batch request approved successfully.')
+
+            elif action == 'reject_all':
+                supply_request.status = 'REJECTED'
+                supply_request.save()
+
+                # Update all items in the batch
+                for request_item in supply_request.request_items.all():
+                    request_item.approved_quantity = 0
+                    request_item.remarks = remarks
+                    request_item.save()
+
+                messages.success(request, 'Batch request rejected.')
+
+            elif action == 'individual':
+                # Handle individual item approvals
+                all_approved = True
+                any_approved = False
+
+                for request_item in supply_request.request_items.all():
+                    item_action = request.POST.get(f'item_action_{request_item.id}')
+                    item_quantity = request.POST.get(f'item_quantity_{request_item.id}')
+                    item_remarks = request.POST.get(f'item_remarks_{request_item.id}', '')
+
+                    if item_action == 'approve':
+                        approved_qty = int(item_quantity) if item_quantity else request_item.quantity
+                        request_item.approved_quantity = min(approved_qty, request_item.quantity)
+                        any_approved = True
+                    else:
+                        request_item.approved_quantity = 0
+                        all_approved = False
+
+                    request_item.remarks = item_remarks
+                    request_item.save()
+
+                # Update overall request status
+                if all_approved and any_approved:
+                    supply_request.status = 'APPROVED'
+                elif any_approved:
+                    supply_request.status = 'APPROVED'  # Partial approval
+                else:
+                    supply_request.status = 'REJECTED'
+
+                supply_request.save()
+                messages.success(request, 'Individual item approvals processed.')
+
+            # Log audit event
+            log_request_action(
+                user=request.user,
+                request_obj=supply_request,
+                action=supply_request.status,
+                remarks=remarks,
+                request_obj_http=request
+            )
+
+            return redirect('supply:gso_dashboard')
+
+        else:
+            # Handle single item request (existing logic)
+            action = request.POST.get('action')
+            remarks = request.POST.get('remarks', '')
+
+            if action in ['APPROVED', 'REJECTED']:
+                supply_request.status = action
+                supply_request.save()
+
+                # Log the action
+                log_request_action(
+                    user=request.user,
+                    request_obj=supply_request,
+                    action=action,
+                    remarks=remarks,
+                    request_obj_http=request
+                )
+
+                messages.success(request, f'Request {action.lower()} successfully.')
+                return redirect('supply:gso_dashboard')
+
+    context = {
+        'request': supply_request,
+        'is_batch': supply_request.is_batch_request,
+    }
+
+    return render(request, 'supply/gso/request_detail.html', context)

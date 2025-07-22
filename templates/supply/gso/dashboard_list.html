@@ -109,19 +109,46 @@
                             </div>
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                            <div>
-                                <div class="font-medium">{{ request.item.name }}</div>
-                                <div class="text-gray-500">{{ request.item.description|truncatechars:30 }}</div>
-                            </div>
+                            {% if request.is_batch_request %}
+                                <div class="flex items-center">
+                                    <div class="flex-shrink-0 h-8 w-8">
+                                        <div class="h-8 w-8 rounded-full bg-indigo-100 flex items-center justify-center">
+                                            <svg class="h-4 w-4 text-indigo-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
+                                            </svg>
+                                        </div>
+                                    </div>
+                                    <div class="ml-3">
+                                        <div class="font-medium text-indigo-900">Batch Request</div>
+                                        <div class="text-xs text-indigo-600">{{ request.total_items }} item{{ request.total_items|pluralize }}</div>
+                                        <div class="text-xs text-gray-500 mt-1">{{ request.items_summary|truncatechars:40 }}</div>
+                                    </div>
+                                </div>
+                            {% else %}
+                                <div>
+                                    <div class="font-medium">{{ request.item.name }}</div>
+                                    <div class="text-gray-500">{{ request.item.description|truncatechars:30 }}</div>
+                                </div>
+                            {% endif %}
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                            <div class="flex items-center">
-                                <span class="font-semibold">{{ request.quantity }}</span>
-                                <span class="ml-1 text-gray-500">{{ request.item.unit }}</span>
-                            </div>
-                            <div class="text-xs text-gray-500">
-                                Available: {{ request.item.current_stock }}
-                            </div>
+                            {% if request.is_batch_request %}
+                                <div class="flex items-center">
+                                    <span class="font-semibold text-indigo-900">{{ request.total_items }}</span>
+                                    <span class="ml-1 text-gray-500">items</span>
+                                </div>
+                                <div class="text-xs text-gray-500">
+                                    Multiple items
+                                </div>
+                            {% else %}
+                                <div class="flex items-center">
+                                    <span class="font-semibold">{{ request.quantity }}</span>
+                                    <span class="ml-1 text-gray-500">{{ request.item.unit }}</span>
+                                </div>
+                                <div class="text-xs text-gray-500">
+                                    Available: {{ request.item.current_stock }}
+                                </div>
+                            {% endif %}
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap">
                             {% if request.status == 'PENDING' %}

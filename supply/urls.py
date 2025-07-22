@@ -15,7 +15,16 @@ urlpatterns = [
     path('gso/requests/<int:request_id>/release/', views.release_request, name='release_request'),
     path('gso/batch-operations/', views.batch_operations, name='batch_operations'),
     path('gso/releases/', views.release_management, name='release_management'),
-    
+    path('gso/batch-requests/<int:request_id>/', views.batch_request_detail, name='batch_request_detail'),
+
+    # User Management URLs
+    path('gso/users/', views.user_management, name='user_management'),
+    path('gso/users/create/', views.user_create, name='user_create'),
+    path('gso/users/<int:user_id>/edit/', views.user_edit, name='user_edit'),
+    path('gso/users/<int:user_id>/toggle-status/', views.user_toggle_status, name='user_toggle_status'),
+    path('gso/users/<int:user_id>/reset-password/', views.user_reset_password, name='user_reset_password'),
+    path('gso/users/<int:user_id>/delete/', views.user_delete, name='user_delete'),
+
     # Supply Request URLs
     path('requests/', views.request_history, name='request_history'),
     path('requests/create/', views.request_create, name='request_create'),
