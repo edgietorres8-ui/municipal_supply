@@ -10,8 +10,8 @@ from django.db.models import Q, F
 from django.core.mail import send_mail
 from django.conf import settings
 from django.utils import timezone
-from .forms import UserRegistrationForm, UserProfileForm, SupplyItemForm, StockAdjustmentForm, SupplyRequestForm, RequestFilterForm, ItemSearchForm, BatchRequestForm, UserManagementForm, UserSearchForm, BatchRequestApprovalForm
-from .models import SupplyItem, InventoryTransaction, SupplyRequest, UserProfile
+from .forms import UserRegistrationForm, UserProfileForm, SupplyItemForm, StockAdjustmentForm, SupplyRequestForm, RequestFilterForm, ItemSearchForm, BatchRequestForm, UserManagementForm, UserSearchForm, BatchRequestApprovalForm, SupplyCategoryForm, CategoryFilterForm
+from .models import SupplyItem, InventoryTransaction, SupplyRequest, UserProfile, SupplyCategory
 from django.contrib.auth.models import User
 from .decorators import role_required
 from .audit import log_audit_event, log_request_action, log_bulk_operation
@@ -192,38 +192,83 @@ def gso_dashboard(request):
 @login_required
 @role_required('GSO')
 def inventory(request):
-    """Inventory management dashboard"""
-    search_query = request.GET.get('search', '')
-    show_low_stock = request.GET.get('low_stock', False)
-    
-    items = SupplyItem.objects.all()
-    
-    if search_query:
-        items = items.filter(
-            Q(name__icontains=search_query) | 
-            Q(description__icontains=search_query)
-        )
-    
-    if show_low_stock:
-        items = items.filter(current_stock__lte=F('minimum_stock'))
-    
-    items = items.order_by('name')
-    
+    """Enhanced inventory management dashboard with category support"""
+    filter_form = CategoryFilterForm(request.GET)
+
+    # Base queryset with category prefetch
+    items = SupplyItem.objects.select_related('category').all()
+
+    # Apply filters
+    if filter_form.is_valid():
+        category = filter_form.cleaned_data.get('category')
+        search_query = filter_form.cleaned_data.get('search')
+        stock_status = filter_form.cleaned_data.get('stock_status')
+
+        if category:
+            items = items.filter(category=category)
+
+        if search_query:
+            items = items.filter(
+                Q(name__icontains=search_query) |
+                Q(description__icontains=search_query)
+            )
+
+        if stock_status == 'low_stock':
+            items = items.filter(current_stock__lte=F('minimum_stock'))
+        elif stock_status == 'out_of_stock':
+            items = items.filter(current_stock=0)
+        elif stock_status == 'in_stock':
+            items = items.filter(current_stock__gt=F('minimum_stock'))
+
+    # Order items for consistent display
+    items = items.order_by('category__name', 'name')
+
     # Pagination
-    paginator = Paginator(items, 20)
+    paginator = Paginator(items, 20)  # Show 20 items per page
     page_number = request.GET.get('page')
     page_obj = paginator.get_page(page_number)
-    
-    # Get low stock count for alerts
+
+    # Group items by category for display (only for current page)
+    categories_with_items = {}
+    uncategorized_items = []
+
+    for item in page_obj:
+        if item.category:
+            if item.category not in categories_with_items:
+                categories_with_items[item.category] = []
+            categories_with_items[item.category].append(item)
+        else:
+            uncategorized_items.append(item)
+
+    # Get statistics
+    total_items = SupplyItem.objects.count()
     low_stock_count = SupplyItem.objects.filter(current_stock__lte=F('minimum_stock')).count()
-    
+    out_of_stock_count = SupplyItem.objects.filter(current_stock=0).count()
+    categories = SupplyCategory.objects.filter(is_active=True).order_by('name')
+
+    # Category statistics
+    category_stats = []
+    for category in categories:
+        category_items = category.items.all()
+        category_stats.append({
+            'category': category,
+            'total_items': category_items.count(),
+            'low_stock_items': category_items.filter(current_stock__lte=F('minimum_stock')).count(),
+            'total_value': sum(item.current_stock * (item.unit_cost or 0) for item in category_items)
+        })
+
     context = {
-        'page_obj': page_obj,
-        'search_query': search_query,
-        'show_low_stock': show_low_stock,
+        'page_obj': page_obj,  # Add pagination object
+        'categories_with_items': categories_with_items,
+        'uncategorized_items': uncategorized_items,
+        'filter_form': filter_form,
+        'total_items': total_items,
         'low_stock_count': low_stock_count,
+        'out_of_stock_count': out_of_stock_count,
+        'categories': categories,
+        'category_stats': category_stats,
     }
-    
+
     return render(request, 'supply/inventory/list.html', context)
 
 
@@ -1245,14 +1290,24 @@ def request_status_update(request):
 def gso_request_detail(request, request_id):
     """GSO view for detailed request information"""
     supply_request = get_object_or_404(SupplyRequest, id=request_id)
-    
+
+    # Check if item exists and calculate inventory availability
+    inventory_available = False
+    item_missing = False
+
+    if supply_request.item and supply_request.quantity:
+        inventory_available = supply_request.item.can_fulfill_quantity(supply_request.quantity)
+    elif not supply_request.item:
+        item_missing = True
+
     context = {
         'request': supply_request,
-        'can_approve': supply_request.status == 'PENDING',
-        'can_release': supply_request.status == 'APPROVED',
-        'inventory_available': supply_request.item.can_fulfill_quantity(supply_request.quantity),
+        'can_approve': supply_request.status == 'PENDING' and not item_missing,
+        'can_release': supply_request.status == 'APPROVED' and not item_missing,
+        'inventory_available': inventory_available,
+        'item_missing': item_missing,
     }
-    
+
     return render(request, 'supply/gso/request_detail.html', context)
 
 
@@ -1275,7 +1330,8 @@ def batch_operations(request):
             failed_count = 0
             
             for req in requests_to_process:
-                if req.status == 'PENDING' and req.item.can_fulfill_quantity(req.quantity):
+                if (req.status == 'PENDING' and req.item and req.quantity and
+                    req.item.can_fulfill_quantity(req.quantity)):
                     if req.approve(request.user, "Bulk approval"):
                         approved_count += 1
                     else:
@@ -1315,7 +1371,8 @@ def batch_operations(request):
             failed_count = 0
 
             for req in requests_to_process:
-                if req.status == 'APPROVED' and req.item.can_fulfill_quantity(req.quantity):
+                if (req.status == 'APPROVED' and req.item and req.quantity and
+                    req.item.can_fulfill_quantity(req.quantity)):
                     if req.release(request.user, release_notes):
                         # Send notification to department user
                         _send_release_notification(req)
@@ -1446,7 +1503,20 @@ def release_request(request, request_id):
         if supply_request.status == 'APPROVED':
             remarks = request.POST.get('release_remarks', '')
 
-            if supply_request.item.can_fulfill_quantity(supply_request.quantity):
+            # Check if item exists and can fulfill quantity
+            if not supply_request.item:
+                messages.error(request, 'Cannot release request: Item no longer exists.')
+                if request.headers.get('HX-Request'):
+                    return render(request, 'supply/gso/release_error.html', {
+                        'error_message': 'Cannot release request: Item no longer exists.'
+                    })
+            elif not supply_request.quantity:
+                messages.error(request, 'Cannot release request: Invalid quantity.')
+                if request.headers.get('HX-Request'):
+                    return render(request, 'supply/gso/release_error.html', {
+                        'error_message': 'Cannot release request: Invalid quantity.'
+                    })
+            elif supply_request.item.can_fulfill_quantity(supply_request.quantity):
                 if supply_request.release(request.user, remarks):
                     messages.success(request, f'Supplies for request {supply_request.request_id} released successfully.')
 
@@ -1464,11 +1534,14 @@ def release_request(request, request_id):
 
                     # Return HTMX response with updated page
                     if request.headers.get('HX-Request'):
+                        inventory_available = (supply_request.item and supply_request.quantity and
+                                             supply_request.item.can_fulfill_quantity(supply_request.quantity))
                         return render(request, 'supply/gso/request_detail.html', {
                             'request': supply_request,
                             'can_approve': False,
                             'can_release': False,
-                            'inventory_available': supply_request.item.can_fulfill_quantity(supply_request.quantity),
+                            'inventory_available': inventory_available,
+                            'item_missing': not supply_request.item,
                         })
                 else:
                     messages.error(request, 'Failed to release supplies.')
@@ -1733,7 +1806,7 @@ def request_create_batch(request):
     recent_requests = SupplyRequest.objects.filter(
         requester=request.user
     ).order_by('-created_at')[:10]
-    recent_items = [req.item.id for req in recent_requests]
+    recent_items = [req.item.id for req in recent_requests if req.item]
 
     context = {
         'batch_form': batch_form,
@@ -1790,7 +1863,7 @@ def search_items(request):
     recent_requests = SupplyRequest.objects.filter(
         requester=request.user
     ).order_by('-created_at')[:10]
-    recent_items = [req.item.id for req in recent_requests]
+    recent_items = [req.item.id for req in recent_requests if req.item]
 
     context = {
         'items': items,
@@ -2188,3 +2261,139 @@ def batch_request_detail(request, request_id):
     }
 
     return render(request, 'supply/gso/request_detail.html', context)
+
+
+@login_required
+@role_required('GSO')
+def category_management(request):
+    """Category management interface for GSO administrators"""
+    categories = SupplyCategory.objects.all().order_by('name')
+
+    context = {
+        'categories': categories,
+    }
+
+    return render(request, 'supply/inventory/category_management.html', context)
+
+
+@login_required
+@role_required('GSO')
+def category_create(request):
+    """Create new supply category"""
+    if request.method == 'POST':
+        form = SupplyCategoryForm(request.POST)
+        if form.is_valid():
+            category = form.save()
+
+            # Log audit event
+            log_audit_event(
+                user=request.user,
+                action_type='CREATE',
+                object_type='SupplyCategory',
+                object_id=str(category.id),
+                object_repr=str(category),
+                changes={'created_category': category.name},
+                request=request
+            )
+
+            messages.success(request, f'Category "{category.name}" created successfully.')
+            return redirect('supply:category_management')
+    else:
+        form = SupplyCategoryForm()
+
+    context = {
+        'form': form,
+        'action': 'Create',
+        'submit_url': reverse('supply:category_create')
+    }
+
+    return render(request, 'supply/inventory/category_form.html', context)
+
+
+@login_required
+@role_required('GSO')
+def category_edit(request, category_id):
+    """Edit existing supply category"""
+    category = get_object_or_404(SupplyCategory, id=category_id)
+
+    if request.method == 'POST':
+        form = SupplyCategoryForm(request.POST, instance=category)
+        if form.is_valid():
+            old_data = {
+                'name': category.name,
+                'description': category.description,
+                'color_code': category.color_code,
+                'icon_class': category.icon_class,
+                'is_active': category.is_active
+            }
+
+            updated_category = form.save()
+
+            # Track changes
+            new_data = {
+                'name': updated_category.name,
+                'description': updated_category.description,
+                'color_code': updated_category.color_code,
+                'icon_class': updated_category.icon_class,
+                'is_active': updated_category.is_active
+            }
+
+            changes = {k: {'old': old_data[k], 'new': new_data[k]}
+                      for k in old_data if old_data[k] != new_data[k]}
+
+            # Log audit event
+            log_audit_event(
+                user=request.user,
+                action_type='UPDATE',
+                object_type='SupplyCategory',
+                object_id=str(category.id),
+                object_repr=str(category),
+                changes=changes,
+                request=request
+            )
+
+            messages.success(request, f'Category "{updated_category.name}" updated successfully.')
+            return redirect('supply:category_management')
+    else:
+        form = SupplyCategoryForm(instance=category)
+
+    context = {
+        'form': form,
+        'category': category,
+        'action': 'Edit',
+        'submit_url': reverse('supply:category_edit', args=[category.id])
+    }
+
+    return render(request, 'supply/inventory/category_form.html', context)
+
+
+@login_required
+@role_required('GSO')
+def category_delete(request, category_id):
+    """Delete supply category"""
+    category = get_object_or_404(SupplyCategory, id=category_id)
+
+    if request.method == 'POST':
+        # Check if category has items
+        item_count = category.items.count()
+
+        if item_count > 0:
+            messages.error(request, f'Cannot delete category "{category.name}". It contains {item_count} items.')
+        else:
+            category_name = category.name
+
+            # Log audit event before deletion
+            log_audit_event(
+                user=request.user,
+                action_type='DELETE',
+                object_type='SupplyCategory',
+                object_id=str(category.id),
+                object_repr=str(category),
+                changes={'deleted_category': category_name},
+                request=request
+            )
+
+            category.delete()
+            messages.success(request, f'Category "{category_name}" has been deleted.')
+
+    return redirect('supply:category_management')

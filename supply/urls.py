@@ -43,7 +43,13 @@ urlpatterns = [
     path('inventory/<int:item_id>/delete/', views.inventory_delete, name='inventory_delete'),
     path('inventory/low-stock/', views.low_stock_alerts, name='low_stock_alerts'),
     path('inventory/transactions/', views.inventory_transactions, name='inventory_transactions'),
-    
+
+    # Category Management URLs
+    path('categories/', views.category_management, name='category_management'),
+    path('categories/create/', views.category_create, name='category_create'),
+    path('categories/<int:category_id>/edit/', views.category_edit, name='category_edit'),
+    path('categories/<int:category_id>/delete/', views.category_delete, name='category_delete'),
+
     # Reports URLs
     path('reports/', views.reports, name='reports'),
     path('reports/requests/', views.requests_report, name='requests_report'),

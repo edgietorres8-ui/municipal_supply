@@ -1,186 +1,262 @@
 <!-- Release List -->
-<div class="bg-white shadow overflow-hidden sm:rounded-md">
+<div class="space-y-4">
     {% if page_obj %}
-    <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-gray-200">
-            <thead class="bg-gray-50">
-                <tr>
-                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        <input type="checkbox" 
-                               @change="toggleAll()"
-                               :checked="selectedRequests.length === {{ page_obj|length }}"
-                               class="h-4 w-4 text-purple-600 focus:ring-purple-500 border-gray-300 rounded">
-                    </th>
-                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Request ID
-                    </th>
-                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Department
-                    </th>
-                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Requester
-                    </th>
-                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Item
-                    </th>
-                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Quantity
-                    </th>
-                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Approved Date
-                    </th>
-                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Stock Available
-                    </th>
-                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Actions
-                    </th>
-                </tr>
-            </thead>
-            <tbody class="bg-white divide-y divide-gray-200">
-                {% for request in page_obj %}
-                <tr class="hover:bg-gray-50" id="request-{{ request.id }}">
-                    <td class="px-6 py-4 whitespace-nowrap">
-                        <input type="checkbox" 
+
+    <!-- Bulk Selection Header (Desktop) -->
+    <div class="hidden md:block bg-white rounded-lg shadow-sm border border-gray-200 p-4">
+        <div class="flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <input type="checkbox"
+                       @change="toggleAll()"
+                       :checked="selectedRequests.length === {{ page_obj|length }}"
+                       class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded">
+                <span class="text-sm font-medium text-gray-700">
+                    Select All (<span x-text="selectedRequests.length"></span> selected)
+                </span>
+            </div>
+            <div class="text-sm text-gray-500">
+                {{ page_obj.paginator.count }} total requests ready for release
+            </div>
+        </div>
+    </div>
+
+    <!-- Mobile View Toggle -->
+    <div class="md:hidden bg-white rounded-lg shadow-sm border border-gray-200 p-4">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-medium text-gray-900">Release Requests</h3>
+            <span class="text-sm text-gray-500">{{ page_obj.paginator.count }} items</span>
+        </div>
+    </div>
+
+    <!-- Request Cards Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
+        {% for request in page_obj %}
+        <div class="bg-white rounded-xl shadow-sm border border-gray-200 hover:shadow-md transition-shadow duration-200" id="request-{{ request.id }}">
+            <!-- Card Header -->
+            <div class="p-6 border-b border-gray-100">
+                <div class="flex items-start justify-between">
+                    <div class="flex items-center space-x-3">
+                        <input type="checkbox"
                                name="request_checkbox"
                                value="{{ request.id }}"
                                @change="toggleRequest({{ request.id }})"
                                :checked="selectedRequests.includes({{ request.id }})"
-                               class="h-4 w-4 text-purple-600 focus:ring-purple-500 border-gray-300 rounded">
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap">
-                        <div class="text-sm font-medium text-gray-900">
-                            <a href="{% url 'supply:gso_request_detail' request.id %}" 
-                               class="text-blue-600 hover:text-blue-900">
-                                {{ request.request_id }}
-                            </a>
+                               class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded">
+                        <div>
+                            <h3 class="text-lg font-semibold text-gray-900">
+                                <a href="{% url 'supply:gso_request_detail' request.id %}"
+                                   class="text-blue-600 hover:text-blue-800 transition-colors">
+                                    {{ request.request_id }}
+                                </a>
+                            </h3>
+                            <p class="text-sm text-gray-600">{{ request.item.name }}</p>
                         </div>
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap">
-                        <div class="text-sm text-gray-900">{{ request.department }}</div>
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap">
-                        <div class="text-sm text-gray-900">
-                            {{ request.requester.get_full_name|default:request.requester.username }}
+                    </div>
+
+                    <!-- Status Badge -->
+                    {% if request.item.current_stock >= request.quantity %}
+                        <span class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-green-100 text-green-800">
+                            <svg class="w-4 h-4 mr-1" fill="currentColor" viewBox="0 0 20 20">
+                                <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"></path>
+                            </svg>
+                            Ready to Release
+                        </span>
+                    {% else %}
+                        <span class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-red-100 text-red-800">
+                            <svg class="w-4 h-4 mr-1" fill="currentColor" viewBox="0 0 20 20">
+                                <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"></path>
+                            </svg>
+                            Insufficient Stock
+                        </span>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Card Body -->
+            <div class="p-6">
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <!-- Department & Requester -->
+                    <div class="space-y-3">
+                        <div>
+                            <dt class="text-sm font-medium text-gray-500">Department</dt>
+                            <dd class="mt-1 text-sm text-gray-900 font-medium">{{ request.department }}</dd>
                         </div>
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap">
-                        <div class="text-sm text-gray-900">{{ request.item.name }}</div>
-                        <div class="text-sm text-gray-500">{{ request.purpose|truncatechars:50 }}</div>
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap">
-                        <div class="text-sm text-gray-900">{{ request.quantity }} {{ request.item.unit }}</div>
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap">
-                        <div class="text-sm text-gray-900">{{ request.approved_at|date:"M d, Y" }}</div>
-                        <div class="text-sm text-gray-500">{{ request.approved_at|time:"g:i A" }}</div>
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap">
+                        <div>
+                            <dt class="text-sm font-medium text-gray-500">Requester</dt>
+                            <dd class="mt-1 text-sm text-gray-900">
+                                {{ request.requester.get_full_name|default:request.requester.username }}
+                            </dd>
+                        </div>
+                    </div>
+
+                    <!-- Quantity & Stock -->
+                    <div class="space-y-3">
+                        <div>
+                            <dt class="text-sm font-medium text-gray-500">Requested Quantity</dt>
+                            <dd class="mt-1 text-lg font-semibold text-gray-900">
+                                {{ request.quantity }} {{ request.item.unit }}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt class="text-sm font-medium text-gray-500">Available Stock</dt>
+                            <dd class="mt-1 text-lg font-semibold {% if request.item.current_stock >= request.quantity %}text-green-600{% else %}text-red-600{% endif %}">
+                                {{ request.item.current_stock }} {{ request.item.unit }}
+                            </dd>
+                        </div>
+                    </div>
+
+                    <!-- Approval Info -->
+                    <div class="space-y-3">
+                        <div>
+                            <dt class="text-sm font-medium text-gray-500">Approved Date</dt>
+                            <dd class="mt-1 text-sm text-gray-900">{{ request.approved_at|date:"M d, Y" }}</dd>
+                            <dd class="text-xs text-gray-500">{{ request.approved_at|time:"g:i A" }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-sm font-medium text-gray-500">Purpose</dt>
+                            <dd class="mt-1 text-sm text-gray-900">{{ request.purpose|truncatechars:60 }}</dd>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Progress Bar for Stock Availability -->
+                {% if request.item.current_stock > 0 %}
+                <div class="mt-4">
+                    <div class="flex items-center justify-between text-sm">
+                        <span class="text-gray-500">Stock Availability</span>
+                        <span class="font-medium {% if request.item.current_stock >= request.quantity %}text-green-600{% else %}text-red-600{% endif %}">
+                            {% widthratio request.quantity request.item.current_stock 100 %}% of available stock
+                        </span>
+                    </div>
+                    <div class="mt-2 bg-gray-200 rounded-full h-2">
+                        <div class="{% if request.item.current_stock >= request.quantity %}bg-green-500{% else %}bg-red-500{% endif %} h-2 rounded-full"
+                             style="width: {% if request.item.current_stock >= request.quantity %}100{% else %}{% widthratio request.item.current_stock request.quantity 100 %}{% endif %}%"></div>
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+
+            <!-- Card Footer -->
+            <div class="px-6 py-4 bg-gray-50 border-t border-gray-100 rounded-b-xl">
+                <div class="flex items-center justify-between">
+                    <div class="flex space-x-3">
+                        <a href="{% url 'supply:gso_request_detail' request.id %}"
+                           class="inline-flex items-center px-3 py-2 border border-gray-300 shadow-sm text-sm leading-4 font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors">
+                            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path>
+                            </svg>
+                            View Details
+                        </a>
+                    </div>
+
+                    <div>
                         {% if request.item.current_stock >= request.quantity %}
-                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                                Available ({{ request.item.current_stock }})
-                            </span>
+                            <form hx-post="{% url 'supply:release_request' request.id %}"
+                                  hx-target="#release-list"
+                                  hx-swap="outerHTML"
+                                  hx-confirm="Are you sure you want to release this request?"
+                                  style="display: inline;">
+                                {% csrf_token %}
+                                <button type="submit"
+                                        class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors">
+                                    <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path>
+                                    </svg>
+                                    Release Now
+                                </button>
+                            </form>
                         {% else %}
-                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
-                                Insufficient ({{ request.item.current_stock }})
-                            </span>
+                            <button disabled
+                                    class="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-400 bg-gray-100 cursor-not-allowed">
+                                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728L5.636 5.636m12.728 12.728L18.364 5.636M5.636 18.364l12.728-12.728"></path>
+                                </svg>
+                                Cannot Release
+                            </button>
                         {% endif %}
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                        <div class="flex space-x-2">
-                            <a href="{% url 'supply:gso_request_detail' request.id %}" 
-                               class="text-blue-600 hover:text-blue-900 text-xs bg-blue-100 hover:bg-blue-200 px-2 py-1 rounded">
-                                View
-                            </a>
-                            {% if request.item.current_stock >= request.quantity %}
-                                <form hx-post="{% url 'supply:release_request' request.id %}"
-                                      hx-target="#release-list"
-                                      hx-swap="outerHTML"
-                                      hx-confirm="Are you sure you want to release this request?"
-                                      style="display: inline;">
-                                    {% csrf_token %}
-                                    <button type="submit"
-                                            class="text-purple-600 hover:text-purple-900 text-xs bg-purple-100 hover:bg-purple-200 px-2 py-1 rounded">
-                                        Release
-                                    </button>
-                                </form>
-                            {% else %}
-                                <span class="text-gray-400 text-xs bg-gray-100 px-2 py-1 rounded cursor-not-allowed">
-                                    Cannot Release
-                                </span>
-                            {% endif %}
-                        </div>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
     </div>
 
     <!-- Pagination -->
     {% if page_obj.has_other_pages %}
-    <div class="bg-white px-4 py-3 flex items-center justify-between border-t border-gray-200 sm:px-6">
-        <div class="flex-1 flex justify-between sm:hidden">
-            {% if page_obj.has_previous %}
-                <a href="?page={{ page_obj.previous_page_number }}&department={{ department_filter }}&search={{ search_query }}&sort={{ sort_by }}" 
-                   class="relative inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50">
-                    Previous
-                </a>
-            {% endif %}
-            {% if page_obj.has_next %}
-                <a href="?page={{ page_obj.next_page_number }}&department={{ department_filter }}&search={{ search_query }}&sort={{ sort_by }}" 
-                   class="ml-3 relative inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50">
-                    Next
-                </a>
-            {% endif %}
-        </div>
-        <div class="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
-            <div>
-                <p class="text-sm text-gray-700">
-                    Showing
-                    <span class="font-medium">{{ page_obj.start_index }}</span>
-                    to
-                    <span class="font-medium">{{ page_obj.end_index }}</span>
-                    of
-                    <span class="font-medium">{{ page_obj.paginator.count }}</span>
-                    results
-                </p>
+    <div class="bg-white rounded-lg shadow-sm border border-gray-200 px-6 py-4">
+        <div class="flex items-center justify-between">
+            <!-- Mobile Pagination -->
+            <div class="flex-1 flex justify-between sm:hidden">
+                {% if page_obj.has_previous %}
+                    <a href="?page={{ page_obj.previous_page_number }}&department={{ department_filter }}&search={{ search_query }}&sort={{ sort_by }}"
+                       class="relative inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 transition-colors">
+                        <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                        </svg>
+                        Previous
+                    </a>
+                {% endif %}
+                {% if page_obj.has_next %}
+                    <a href="?page={{ page_obj.next_page_number }}&department={{ department_filter }}&search={{ search_query }}&sort={{ sort_by }}"
+                       class="ml-3 relative inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 transition-colors">
+                        Next
+                        <svg class="w-4 h-4 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                        </svg>
+                    </a>
+                {% endif %}
             </div>
-            <div>
-                <nav class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px" aria-label="Pagination">
-                    {% if page_obj.has_previous %}
-                        <a href="?page={{ page_obj.previous_page_number }}&department={{ department_filter }}&search={{ search_query }}&sort={{ sort_by }}" 
-                           class="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50">
-                            <span class="sr-only">Previous</span>
-                            <svg class="h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                                <path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clip-rule="evenodd" />
-                            </svg>
-                        </a>
-                    {% endif %}
-                    
-                    {% for num in page_obj.paginator.page_range %}
-                        {% if page_obj.number == num %}
-                            <span class="relative inline-flex items-center px-4 py-2 border border-gray-300 bg-blue-50 text-sm font-medium text-blue-600">
-                                {{ num }}
-                            </span>
-                        {% elif num > page_obj.number|add:'-3' and num < page_obj.number|add:'3' %}
-                            <a href="?page={{ num }}&department={{ department_filter }}&search={{ search_query }}&sort={{ sort_by }}" 
-                               class="relative inline-flex items-center px-4 py-2 border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50">
-                                {{ num }}
+
+            <!-- Desktop Pagination -->
+            <div class="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
+                <div>
+                    <p class="text-sm text-gray-700">
+                        Showing
+                        <span class="font-medium text-gray-900">{{ page_obj.start_index }}</span>
+                        to
+                        <span class="font-medium text-gray-900">{{ page_obj.end_index }}</span>
+                        of
+                        <span class="font-medium text-gray-900">{{ page_obj.paginator.count }}</span>
+                        results
+                    </p>
+                </div>
+                <div>
+                    <nav class="relative z-0 inline-flex rounded-lg shadow-sm -space-x-px" aria-label="Pagination">
+                        {% if page_obj.has_previous %}
+                            <a href="?page={{ page_obj.previous_page_number }}&department={{ department_filter }}&search={{ search_query }}&sort={{ sort_by }}"
+                               class="relative inline-flex items-center px-3 py-2 rounded-l-lg border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 transition-colors">
+                                <span class="sr-only">Previous</span>
+                                <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                                </svg>
                             </a>
                         {% endif %}
-                    {% endfor %}
-                    
-                    {% if page_obj.has_next %}
-                        <a href="?page={{ page_obj.next_page_number }}&department={{ department_filter }}&search={{ search_query }}&sort={{ sort_by }}" 
-                           class="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50">
-                            <span class="sr-only">Next</span>
-                            <svg class="h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                                <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
-                            </svg>
-                        </a>
-                    {% endif %}
-                </nav>
+
+                        {% for num in page_obj.paginator.page_range %}
+                            {% if page_obj.number == num %}
+                                <span class="relative inline-flex items-center px-4 py-2 border border-blue-500 bg-blue-50 text-sm font-medium text-blue-600">
+                                    {{ num }}
+                                </span>
+                            {% elif num > page_obj.number|add:'-3' and num < page_obj.number|add:'3' %}
+                                <a href="?page={{ num }}&department={{ department_filter }}&search={{ search_query }}&sort={{ sort_by }}"
+                                   class="relative inline-flex items-center px-4 py-2 border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
+                                    {{ num }}
+                                </a>
+                            {% endif %}
+                        {% endfor %}
+
+                        {% if page_obj.has_next %}
+                            <a href="?page={{ page_obj.next_page_number }}&department={{ department_filter }}&search={{ search_query }}&sort={{ sort_by }}"
+                               class="relative inline-flex items-center px-3 py-2 rounded-r-lg border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 transition-colors">
+                                <span class="sr-only">Next</span>
+                                <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                                </svg>
+                            </a>
+                        {% endif %}
+                    </nav>
+                </div>
             </div>
         </div>
     </div>

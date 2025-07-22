@@ -5,6 +5,40 @@ from django.utils import timezone
 import uuid
 
 
+class SupplyCategory(models.Model):
+    """Model for organizing supply items into categories"""
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True)
+    color_code = models.CharField(max_length=7, default='#3B82F6', help_text="Hex color code for visual distinction")
+    icon_class = models.CharField(max_length=50, default='fas fa-box', help_text="Font Awesome icon class")
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Supply Category"
+        verbose_name_plural = "Supply Categories"
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def item_count(self):
+        """Get the number of items in this category"""
+        return self.items.count()
+
+    @property
+    def total_value(self):
+        """Get the total value of items in this category"""
+        return sum(item.current_stock * (item.unit_cost or 0) for item in self.items.all())
+
+    @property
+    def low_stock_count(self):
+        """Get the number of low stock items in this category"""
+        return self.items.filter(current_stock__lte=models.F('minimum_stock')).count()
+
+
 class UserProfile(models.Model):
     """Extended user profile with role and department information"""
     ROLE_CHOICES = [
@@ -30,9 +64,13 @@ class SupplyItem(models.Model):
     """Supply items available in inventory"""
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
+    category = models.ForeignKey(SupplyCategory, on_delete=models.SET_NULL, null=True, blank=True, related_name='items')
     unit = models.CharField(max_length=50, help_text="e.g., pieces, boxes, reams, etc.")
     current_stock = models.IntegerField(default=0, validators=[MinValueValidator(0)])
     minimum_stock = models.IntegerField(default=10, validators=[MinValueValidator(0)])
+    unit_cost = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    supplier = models.CharField(max_length=200, blank=True)
+    location = models.CharField(max_length=100, blank=True, help_text="Storage location")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -135,18 +173,19 @@ class SupplyRequest(models.Model):
     
     def release(self, released_by, remarks=""):
         """Release the approved request and update inventory"""
-        if self.status == 'APPROVED' and self.item.can_fulfill_quantity(self.quantity):
+        if (self.status == 'APPROVED' and self.item and self.quantity and
+            self.item.can_fulfill_quantity(self.quantity)):
             # Update inventory
             self.item.current_stock -= self.quantity
             self.item.save()
-            
+
             # Update request status
             self.status = 'RELEASED'
             self.released_by = released_by
             self.released_at = timezone.now()
             self.release_remarks = remarks
             self.save()
-            
+
             # Create inventory transaction
             InventoryTransaction.objects.create(
                 item=self.item,

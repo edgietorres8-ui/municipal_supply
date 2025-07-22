@@ -1,7 +1,7 @@
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
-from .models import UserProfile, SupplyItem, InventoryTransaction, SupplyRequest
+from .models import UserProfile, SupplyItem, InventoryTransaction, SupplyRequest, SupplyCategory
 
 
 class UserRegistrationForm(UserCreationForm):
@@ -155,7 +155,7 @@ class SupplyItemForm(forms.ModelForm):
     
     class Meta:
         model = SupplyItem
-        fields = ['name', 'description', 'unit', 'current_stock', 'minimum_stock']
+        fields = ['name', 'description', 'category', 'unit', 'current_stock', 'minimum_stock', 'unit_cost', 'supplier', 'location']
         widgets = {
             'name': forms.TextInput(attrs={
                 'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
@@ -177,6 +177,22 @@ class SupplyItemForm(forms.ModelForm):
             'minimum_stock': forms.NumberInput(attrs={
                 'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
                 'min': '0'
+            }),
+            'category': forms.Select(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm'
+            }),
+            'unit_cost': forms.NumberInput(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+                'step': '0.01',
+                'min': '0'
+            }),
+            'supplier': forms.TextInput(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+                'placeholder': 'Supplier Name'
+            }),
+            'location': forms.TextInput(attrs={
+                'class': 'appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm',
+                'placeholder': 'Storage Location'
             }),
         }
 
@@ -520,4 +536,67 @@ class BatchRequestApprovalForm(forms.Form):
             'placeholder': 'Add remarks for this decision...'
         }),
         required=False
+    )
+
+
+class SupplyCategoryForm(forms.ModelForm):
+    """Form for creating and editing supply categories"""
+
+    class Meta:
+        model = SupplyCategory
+        fields = ['name', 'description', 'color_code', 'icon_class', 'is_active']
+        widgets = {
+            'name': forms.TextInput(attrs={
+                'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+                'placeholder': 'Enter category name'
+            }),
+            'description': forms.Textarea(attrs={
+                'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+                'rows': 3,
+                'placeholder': 'Enter category description'
+            }),
+            'color_code': forms.TextInput(attrs={
+                'type': 'color',
+                'class': 'h-10 w-20 border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200',
+            }),
+            'icon_class': forms.TextInput(attrs={
+                'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+                'placeholder': 'e.g., fas fa-box, fas fa-laptop, fas fa-chair'
+            }),
+            'is_active': forms.CheckboxInput(attrs={
+                'class': 'h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded'
+            })
+        }
+
+
+class CategoryFilterForm(forms.Form):
+    """Form for filtering items by category"""
+    category = forms.ModelChoiceField(
+        queryset=SupplyCategory.objects.filter(is_active=True),
+        required=False,
+        empty_label="All Categories",
+        widget=forms.Select(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm'
+        })
+    )
+
+    search = forms.CharField(
+        required=False,
+        widget=forms.TextInput(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Search items...'
+        })
+    )
+
+    stock_status = forms.ChoiceField(
+        choices=[
+            ('', 'All Items'),
+            ('low_stock', 'Low Stock'),
+            ('in_stock', 'In Stock'),
+            ('out_of_stock', 'Out of Stock')
+        ],
+        required=False,
+        widget=forms.Select(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm'
+        })
     )
