@@ -600,3 +600,162 @@ class CategoryFilterForm(forms.Form):
             'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm'
         })
     )
+
+
+class ReleaseFilterForm(forms.Form):
+    """Form for filtering supply requests ready for release"""
+
+    department = forms.CharField(
+        required=False,
+        widget=forms.TextInput(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Filter by department...'
+        })
+    )
+
+    search = forms.CharField(
+        required=False,
+        widget=forms.TextInput(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Search by request ID, item, or requester...'
+        })
+    )
+
+    date_from = forms.DateField(
+        required=False,
+        widget=forms.DateInput(attrs={
+            'type': 'date',
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm'
+        })
+    )
+
+    date_to = forms.DateField(
+        required=False,
+        widget=forms.DateInput(attrs={
+            'type': 'date',
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm'
+        })
+    )
+
+    sort_by = forms.ChoiceField(
+        choices=[
+            ('-approved_at', 'Newest Approved'),
+            ('approved_at', 'Oldest Approved'),
+            ('department', 'Department A-Z'),
+            ('-department', 'Department Z-A'),
+            ('requester__last_name', 'Requester A-Z'),
+            ('-requester__last_name', 'Requester Z-A'),
+        ],
+        required=False,
+        initial='-approved_at',
+        widget=forms.Select(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm'
+        })
+    )
+
+
+class ReleaseConfirmationForm(forms.Form):
+    """Form for confirming individual supply request release"""
+
+    release_remarks = forms.CharField(
+        required=False,
+        widget=forms.Textarea(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Optional release notes or special instructions...',
+            'rows': 3
+        })
+    )
+
+    confirm_release = forms.BooleanField(
+        required=True,
+        widget=forms.CheckboxInput(attrs={
+            'class': 'h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded'
+        })
+    )
+
+
+class BulkReleaseForm(forms.Form):
+    """Form for bulk release operations"""
+
+    selected_requests = forms.CharField(
+        widget=forms.HiddenInput()
+    )
+
+    release_remarks = forms.CharField(
+        required=False,
+        widget=forms.Textarea(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Optional release notes for all selected requests...',
+            'rows': 3
+        })
+    )
+
+    allow_partial_release = forms.BooleanField(
+        required=False,
+        initial=False,
+        widget=forms.CheckboxInput(attrs={
+            'class': 'h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded'
+        })
+    )
+
+
+class ReleaseHistoryFilterForm(forms.Form):
+    """Form for filtering release history"""
+
+    department = forms.CharField(
+        required=False,
+        widget=forms.TextInput(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Filter by department...'
+        })
+    )
+
+    search = forms.CharField(
+        required=False,
+        widget=forms.TextInput(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Search by request ID, item, or requester...'
+        })
+    )
+
+    date_from = forms.DateField(
+        required=False,
+        widget=forms.DateInput(attrs={
+            'type': 'date',
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm'
+        })
+    )
+
+    date_to = forms.DateField(
+        required=False,
+        widget=forms.DateInput(attrs={
+            'type': 'date',
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm'
+        })
+    )
+
+    released_by = forms.CharField(
+        required=False,
+        widget=forms.TextInput(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm',
+            'placeholder': 'Filter by GSO staff who released...'
+        })
+    )
+
+    sort_by = forms.ChoiceField(
+        choices=[
+            ('-released_at', 'Newest Released'),
+            ('released_at', 'Oldest Released'),
+            ('department', 'Department A-Z'),
+            ('-department', 'Department Z-A'),
+            ('requester__last_name', 'Requester A-Z'),
+            ('-requester__last_name', 'Requester Z-A'),
+        ],
+        required=False,
+        initial='-released_at',
+        widget=forms.Select(attrs={
+            'class': 'block w-full border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors duration-200 sm:text-sm'
+        })
+    )
+
+

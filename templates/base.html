@@ -136,7 +136,7 @@
                             <a href="{% url 'supply:dashboard' %}" class="text-white hover:bg-blue-700 px-3 py-2 rounded-md text-sm font-medium">Dashboard</a>
                             {% if user.userprofile.role == 'GSO' %}
                             <a href="{% url 'supply:gso_dashboard' %}" class="text-white hover:bg-blue-700 px-3 py-2 rounded-md text-sm font-medium">GSO Dashboard</a>
-                            <a href="{% url 'supply:release_management' %}" class="text-white hover:bg-blue-700 px-3 py-2 rounded-md text-sm font-medium">Releases</a>
+                            <a href="{% url 'supply:releases_dashboard' %}" class="text-white hover:bg-blue-700 px-3 py-2 rounded-md text-sm font-medium">Releases</a>
                             <a href="{% url 'supply:inventory' %}" class="text-white hover:bg-blue-700 px-3 py-2 rounded-md text-sm font-medium">Inventory</a>
                             <a href="{% url 'supply:reports' %}" class="text-white hover:bg-blue-700 px-3 py-2 rounded-md text-sm font-medium">Reports</a>
                             {% else %}

@@ -9,12 +9,21 @@ urlpatterns = [
     path('register/', views.register, name='register'),
     path('profile/', views.profile, name='profile'),
     path('gso/', views.gso_dashboard, name='gso_dashboard'),
+    path('gso/requests/', views.gso_requests_dashboard, name='gso_requests_dashboard'),
+    path('gso/requests/bulk-operations/', views.bulk_request_operations, name='bulk_request_operations'),
     path('gso/requests/<int:request_id>/', views.gso_request_detail, name='gso_request_detail'),
     path('gso/requests/<int:request_id>/approve/', views.approve_request, name='approve_request'),
     path('gso/requests/<int:request_id>/reject/', views.reject_request, name='reject_request'),
-    path('gso/requests/<int:request_id>/release/', views.release_request, name='release_request'),
-    path('gso/batch-operations/', views.batch_operations, name='batch_operations'),
+
+    # Release Management URLs
     path('gso/releases/', views.release_management, name='release_management'),
+    path('gso/releases/<int:request_id>/', views.release_request, name='release_request'),
+    path('gso/releases/bulk-operations/', views.bulk_release_operations, name='bulk_release_operations'),
+    path('gso/releases/history/', views.release_history, name='release_history'),
+    path('gso/releases/detail/<int:request_id>/', views.release_detail_view, name='release_detail_view'),
+
+    path('gso/batch-operations/', views.batch_operations, name='batch_operations'),
+
     path('gso/batch-requests/<int:request_id>/', views.batch_request_detail, name='batch_request_detail'),
 
     # User Management URLs
@@ -61,4 +70,6 @@ urlpatterns = [
 
     # Dashboard widgets
     path('widgets/', views.dashboard_widgets, name='dashboard_widgets'),
+
+
 ]

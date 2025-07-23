@@ -479,10 +479,11 @@ class SupplyRequest(models.Model):
                 # Create audit log
                 AuditLog.objects.create(
                     user=released_by,
-                    action='RELEASE',
-                    model_name='SupplyRequest',
-                    object_id=self.id,
-                    details=f"Released request {self.request_id} - {len(released_items)} items released"
+                    action_type='RELEASE',
+                    object_type='SupplyRequest',
+                    object_id=str(self.id),
+                    object_repr=f"Request {self.request_id}",
+                    additional_data=f'{{"released_items": {len(released_items)}, "remarks": "{remarks}"}}'
                 )
 
                 return {
@@ -655,6 +656,8 @@ class AuditLog(models.Model):
         """Set additional data from a Python dict"""
         import json
         self.additional_data = json.dumps(data_dict) if data_dict else '{}'
+
+
 
 
 # Signal to create UserProfile when User is created

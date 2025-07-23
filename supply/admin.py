@@ -54,3 +54,6 @@ class InventoryTransactionAdmin(admin.ModelAdmin):
     list_filter = ['transaction_type', 'created_at']
     search_fields = ['item__name', 'performed_by__username', 'remarks']
     readonly_fields = ['created_at']
+
+
+

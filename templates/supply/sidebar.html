@@ -26,13 +26,32 @@
             {% endif %}
         </a>
 
+        <!-- Supply Requests Dashboard -->
+        <a href="{% url 'supply:gso_requests_dashboard' %}"
+           class="group flex items-center px-3 py-2 text-sm font-medium rounded-lg transition-all duration-200 ease-in-out
+                  {% if request.resolver_match.url_name == 'gso_requests_dashboard' %}
+                      bg-blue-100 text-blue-700 border-r-4 border-blue-500
+                  {% else %}
+                      text-gray-700 hover:bg-blue-50 hover:text-blue-600
+                  {% endif %}">
+            <div class="flex-shrink-0 w-6 h-6 mr-3">
+                <svg class="w-6 h-6 transition-colors duration-200" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path>
+                </svg>
+            </div>
+            <span class="flex-1">All Requests</span>
+            {% if request.resolver_match.url_name == 'gso_requests_dashboard' %}
+                <div class="w-2 h-2 bg-blue-500 rounded-full"></div>
+            {% endif %}
+        </a>
+
         <!-- Release Management -->
         <a href="{% url 'supply:release_management' %}"
            class="group flex items-center px-3 py-2 text-sm font-medium rounded-lg transition-all duration-200 ease-in-out
                   {% if request.resolver_match.url_name == 'release_management' %}
-                      bg-blue-100 text-blue-700 border-r-4 border-blue-500
+                      bg-green-100 text-green-700 border-r-4 border-green-500
                   {% else %}
-                      text-gray-700 hover:bg-blue-50 hover:text-blue-600
+                      text-gray-700 hover:bg-green-50 hover:text-green-600
                   {% endif %}">
             <div class="flex-shrink-0 w-6 h-6 mr-3">
                 <svg class="w-6 h-6 transition-colors duration-200" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -41,7 +60,26 @@
             </div>
             <span class="flex-1">Release Management</span>
             {% if request.resolver_match.url_name == 'release_management' %}
-                <div class="w-2 h-2 bg-blue-500 rounded-full"></div>
+                <div class="w-2 h-2 bg-green-500 rounded-full"></div>
+            {% endif %}
+        </a>
+
+        <!-- Release History -->
+        <a href="{% url 'supply:release_history' %}"
+           class="group flex items-center px-3 py-2 text-sm font-medium rounded-lg transition-all duration-200 ease-in-out
+                  {% if request.resolver_match.url_name == 'release_history' %}
+                      bg-green-100 text-green-700 border-r-4 border-green-500
+                  {% else %}
+                      text-gray-700 hover:bg-green-50 hover:text-green-600
+                  {% endif %}">
+            <div class="flex-shrink-0 w-6 h-6 mr-3">
+                <svg class="w-6 h-6 transition-colors duration-200" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                </svg>
+            </div>
+            <span class="flex-1">Release History</span>
+            {% if request.resolver_match.url_name == 'release_history' %}
+                <div class="w-2 h-2 bg-green-500 rounded-full"></div>
             {% endif %}
         </a>
 

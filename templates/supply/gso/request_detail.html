@@ -26,15 +26,7 @@
             </div>
         </div>
         
-        <div id="release-loading" class="htmx-indicator fixed top-4 right-4 bg-purple-500 text-white px-4 py-2 rounded-md shadow-lg z-50">
-            <div class="flex items-center">
-                <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                </svg>
-                Releasing supplies...
-            </div>
-        </div>
+
         
         <div id="main-content">
         <!-- Header -->
@@ -433,7 +425,7 @@
                             </div>
                         </div>
                     </div>
-                {% elif can_approve or can_release %}
+                {% elif can_approve %}
                 <div class="bg-white shadow rounded-lg">
                     <div class="px-4 py-5 sm:p-6">
                         <h3 class="text-lg font-medium text-gray-900 mb-4">Actions</h3>
@@ -451,7 +443,7 @@
                                         <div class="ml-3">
                                             <h3 class="text-sm font-medium text-yellow-800">Item Unavailable</h3>
                                             <div class="mt-2 text-sm text-yellow-700">
-                                                <p>This request cannot be approved or released because the item is no longer available.</p>
+                                                <p>This request cannot be approved because the item is no longer available.</p>
                                             </div>
                                         </div>
                                     </div>
@@ -496,15 +488,7 @@
                                     </button>
                                 {% endif %}
 
-                                {% if can_release %}
-                                    <button @click="showReleaseModal = true"
-                                            class="w-full inline-flex justify-center items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-purple-600 hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500">
-                                        <svg class="-ml-1 mr-2 h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
-                                        </svg>
-                                        Release Supplies
-                                    </button>
-                                {% endif %}
+
                             {% endif %}
                         </div>
                     </div>
@@ -694,42 +678,7 @@
             </div>
         </div>
 
-        <!-- Release Modal -->
-        <div x-show="showReleaseModal" 
-             x-cloak
-             class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50"
-             @click.away="showReleaseModal = false">
-            <div class="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
-                <form hx-post="{% url 'supply:release_request' request.id %}"
-                      hx-target="#main-content"
-                      hx-swap="innerHTML"
-                      hx-indicator="#release-loading">
-                    {% csrf_token %}
-                    <div class="mt-3">
-                        <h3 class="text-lg font-medium text-gray-900 text-center">Release Supplies</h3>
-                        <div class="mt-4">
-                            <label for="release_remarks" class="block text-sm font-medium text-gray-700">Release Notes (Optional)</label>
-                            <textarea name="release_remarks" 
-                                      id="release_remarks"
-                                      rows="3" 
-                                      class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-                                      placeholder="Add any notes about this release..."></textarea>
-                        </div>
-                        <div class="flex justify-center space-x-4 px-4 py-3 mt-4">
-                            <button type="submit"
-                                    class="px-4 py-2 bg-purple-600 text-white text-base font-medium rounded-md shadow-sm hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-purple-500">
-                                Release
-                            </button>
-                            <button type="button"
-                                    @click="showReleaseModal = false" 
-                                    class="px-4 py-2 bg-gray-300 text-gray-800 text-base font-medium rounded-md shadow-sm hover:bg-gray-400 focus:outline-none focus:ring-2 focus:ring-gray-500">
-                                Cancel
-                            </button>
-                        </div>
-                    </div>
-                </form>
-            </div>
-        </div>
+
         </div>
     </div>
 </div>
@@ -739,7 +688,7 @@ function requestDetail() {
     return {
         showApproveModal: false,
         showRejectModal: false,
-        showReleaseModal: false
+
     }
 }
 </script>
